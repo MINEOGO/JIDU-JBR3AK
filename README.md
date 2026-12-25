@@ -36,7 +36,7 @@ The repository compiles automatically on every push to `main` and pull request, 
 2. `actions/setup-java@v4` installs Temurin JDK 17.
 3. `android-actions/setup-android@v3` installs the Android command-line tools; `sdkmanager` adds `platforms;android-36` and `build-tools;36.0.0`.
 4. `./gradlew assembleDebug --no-daemon --stacktrace` resolves Gradle 8.13, Android Gradle Plugin 8.13.2 and JSch 0.2.26 from Google Maven and Maven Central, then builds the APK with `compileSdk 36` and `targetSdk 36`.
-5. `actions/upload-artifact@v4` publishes `jidu-control-debug`, and `softprops/action-gh-release@v2` attaches `app-debug.apk` to the run's GitHub Release. Download it from **Releases** (or the run's Artifacts section) and install on Android 8.0 (API 26) through Android 16 (API 36) with `adb install` or by opening the file on the phone.
+5. `actions/upload-artifact@v4` publishes `jidu-control-debug`, and `softprops/action-gh-release@v2` attaches `JIDU-CONTROL-1.1.apk` to the run's GitHub Release. Download it from **Releases** (or the run's Artifacts section) and install on Android 8.0 (API 26) through Android 16 (API 36) with `adb install` or by opening the file on the phone.
 
 Android 16 (API 36) enforces edge-to-edge for `targetSdk 36`; the app applies system-bar and cutout insets to its root view so the controls stay clear of the status and navigation bars.
 
