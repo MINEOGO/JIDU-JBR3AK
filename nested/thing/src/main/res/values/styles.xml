@@ -1,10 +1,38 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="Steel" parent="android:Theme.Material.NoActionBar">
-        <item name="android:windowBackground">@drawable/backdrop</item>
-        <item name="android:colorAccent">#d94336</item>
-        <item name="android:textColorPrimary">#e7e3d8</item>
-        <item name="android:textColorSecondary">#9c978b</item>
+    <style name="Airfiber" parent="Theme.Material3.Dark.NoActionBar">
+        <item name="colorPrimary">#FFB4AB</item>
+        <item name="colorOnPrimary">#690005</item>
+        <item name="colorPrimaryContainer">#93000A</item>
+        <item name="colorOnPrimaryContainer">#FFDAD6</item>
+        <item name="colorSecondary">#A8C7FA</item>
+        <item name="colorOnSecondary">#062E6F</item>
+        <item name="colorSecondaryContainer">#0842A0</item>
+        <item name="colorOnSecondaryContainer">#D3E3FD</item>
+        <item name="colorTertiary">#A2D6AB</item>
+        <item name="colorOnTertiary">#003B1F</item>
+        <item name="colorTertiaryContainer">#005227</item>
+        <item name="colorOnTertiaryContainer">#C4EFD0</item>
+        <item name="colorError">#FFB4AB</item>
+        <item name="colorOnError">#690005</item>
+        <item name="colorErrorContainer">#93000A</item>
+        <item name="colorOnErrorContainer">#FFDAD6</item>
+        <item name="colorSurface">#141218</item>
+        <item name="colorOnSurface">#E6E0E9</item>
+        <item name="colorSurfaceVariant">#49454F</item>
+        <item name="colorOnSurfaceVariant">#CAC4D0</item>
+        <item name="colorSurfaceContainerLowest">#0F0D13</item>
+        <item name="colorSurfaceContainerLow">#1D1B20</item>
+        <item name="colorSurfaceContainer">#211F26</item>
+        <item name="colorSurfaceContainerHigh">#2B2930</item>
+        <item name="colorSurfaceContainerHighest">#36343B</item>
+        <item name="colorOutline">#938F99</item>
+        <item name="colorOutlineVariant">#49454F</item>
+        <item name="android:windowBackground">@color/surface</item>
+        <item name="android:statusBarColor">@color/surface</item>
+        <item name="android:navigationBarColor">@color/surface</item>
         <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+        <item name="android:colorAccent">#FFB4AB</item>
     </style>
 </resources>

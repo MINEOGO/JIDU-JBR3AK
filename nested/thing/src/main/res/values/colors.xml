@@ -1,4 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="launcher_bg">#1b1a18</color>
+    <color name="launcher_bg">#141218</color>
+    <color name="surface">#141218</color>
+    <color name="jb_red">#B3261E</color>
+    <color name="console_bg">#0F0D13</color>
+    <color name="console_fg">#A8D6B0</color>
 </resources>
