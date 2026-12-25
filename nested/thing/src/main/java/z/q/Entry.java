@@ -160,6 +160,8 @@ public class Entry extends AppCompatActivity {
     // Network tools tab
     private LinearLayout devicesContainer;
     private TextView devicesSummary;
+    private LinearLayout fwContainer;
+    private TextView fwSummary;
     private TextInputEditText netHostField;
     private TextView netOutput;
     private TextView netStatus;
@@ -2009,6 +2011,57 @@ public class Entry extends AppCompatActivity {
         devCard.addView(devInner);
         root.addView(devCard);
 
+        // Firewall Manager UI Card
+        MaterialCardView fwCard = card();
+        LinearLayout fwInner = new LinearLayout(this);
+        fwInner.setOrientation(LinearLayout.VERTICAL);
+        fwInner.setPadding(dp(14), dp(12), dp(14), dp(14));
+        LinearLayout fwHeader = new LinearLayout(this);
+        fwHeader.setOrientation(LinearLayout.HORIZONTAL);
+        fwHeader.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout fwTitleCol = new LinearLayout(this);
+        fwTitleCol.setOrientation(LinearLayout.VERTICAL);
+        fwTitleCol.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        fwTitleCol.addView(label("FIREWALL & PORT FORWARDS", 11, COL_ACCENT));
+        fwSummary = new TextView(this);
+        fwSummary.setText("Tap Load to view & edit rules");
+        fwSummary.setTextSize(11);
+        fwSummary.setTextColor(COL_MUTED);
+        fwTitleCol.addView(fwSummary);
+        fwHeader.addView(fwTitleCol);
+
+        MaterialButton fwLoadBtn = new MaterialButton(this);
+        fwLoadBtn.setText("Load");
+        fwLoadBtn.setAllCaps(false);
+        fwLoadBtn.setTextSize(12);
+        fwLoadBtn.setCornerRadius(dp(10));
+        fwLoadBtn.setBackgroundTintList(ColorStateList.valueOf(COL_SURFACE_ALT));
+        fwLoadBtn.setTextColor(COL_TEXT);
+        fwLoadBtn.setOnClickListener(v -> loadFirewallRules());
+        fwHeader.addView(fwLoadBtn, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(36)));
+        fwInner.addView(fwHeader);
+
+        LinearLayout fwBtnRow = new LinearLayout(this);
+        fwBtnRow.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams fbrp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        fbrp.setMargins(0, dp(8), 0, 0);
+        fwBtnRow.addView(netToolBtn("+ Block IP/Port", this::promptAddBlockRule), new LinearLayout.LayoutParams(0, dp(36), 1f));
+        LinearLayout.LayoutParams fmid = new LinearLayout.LayoutParams(0, dp(36), 1f);
+        fmid.setMargins(dp(6), 0, dp(6), 0);
+        fwBtnRow.addView(netToolBtn("+ Port Forward", this::promptAddPortForward), fmid);
+        fwBtnRow.addView(netToolBtn("Reload", () -> runNetTool("Reload Firewall", "/etc/init.d/firewall reload 2>&1 && echo 'Firewall reloaded'")), new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(36)));
+        fwInner.addView(fwBtnRow, fbrp);
+
+        fwContainer = new LinearLayout(this);
+        fwContainer.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams fconP = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        fconP.setMargins(0, dp(8), 0, 0);
+        fwInner.addView(fwContainer, fconP);
+        fwCard.addView(fwInner);
+        LinearLayout.LayoutParams fwcp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        fwcp.setMargins(0, dp(10), 0, 0);
+        root.addView(fwCard, fwcp);
+
         // Quick network actions
         MaterialCardView actionsCard = card();
         LinearLayout ac = new LinearLayout(this);
@@ -2079,22 +2132,26 @@ public class Entry extends AppCompatActivity {
         dcp.setMargins(0, dp(10), 0, 0);
         root.addView(diagCard, dcp);
 
-        // Output card
+        // Fixed-height scrollable output card
         MaterialCardView outCard = card();
         LinearLayout oc = new LinearLayout(this);
         oc.setOrientation(LinearLayout.VERTICAL);
         oc.setPadding(dp(14), dp(12), dp(14), dp(14));
         oc.addView(label("OUTPUT", 11, COL_GREEN));
+        ScrollView netScroll = new ScrollView(this);
+        netScroll.setBackground(pillBg(COL_TERM_BG, COL_STROKE, 10));
+        netScroll.setVerticalScrollBarEnabled(true);
+        makeInnerScrollable(netScroll);
         netOutput = new TextView(this);
         netOutput.setTypeface(Typeface.MONOSPACE);
         netOutput.setTextSize(11);
         netOutput.setTextColor(COL_TERM_FG);
-        netOutput.setBackground(pillBg(COL_TERM_BG, COL_STROKE, 10));
         netOutput.setPadding(dp(12), dp(10), dp(12), dp(10));
         netOutput.setText("Tap any tool above to inspect network state.");
-        LinearLayout.LayoutParams op = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        netScroll.addView(netOutput, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        LinearLayout.LayoutParams op = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(220));
         op.setMargins(0, dp(8), 0, 0);
-        oc.addView(netOutput, op);
+        oc.addView(netScroll, op);
         outCard.addView(oc);
         LinearLayout.LayoutParams ocp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         ocp.setMargins(0, dp(10), 0, 0);
@@ -2290,6 +2347,188 @@ public class Entry extends AppCompatActivity {
                 .show();
     }
 
+    private void loadFirewallRules() {
+        fwSummary.setText("Loading firewall rules ...");
+        final String host = targetHost;
+        new Thread(() -> {
+            try {
+                String out = Lamp.ssh(host, "iptables -S FORWARD 2>/dev/null | grep -E 'DROP|REJECT' || true");
+                final List<String> rules = new ArrayList<>();
+                for (String ln : out.split("\n")) {
+                    String t = ln.trim();
+                    if (!t.isEmpty()) {
+                        rules.add(t);
+                    }
+                }
+                runOnUiThread(() -> {
+                    fwContainer.removeAllViews();
+                    if (rules.isEmpty()) {
+                        TextView empty = new TextView(this);
+                        empty.setText("No custom DROP/REJECT rules in FORWARD chain.");
+                        empty.setTextSize(11);
+                        empty.setTextColor(COL_MUTED);
+                        empty.setPadding(dp(4), dp(4), dp(4), dp(4));
+                        fwContainer.addView(empty);
+                        fwSummary.setText("0 custom block rules");
+                    } else {
+                        for (String r : rules) {
+                            addFwRuleCard(r);
+                        }
+                        fwSummary.setText(rules.size() + " custom block rule" + (rules.size() == 1 ? "" : "s"));
+                    }
+                });
+            } catch (Exception e) {
+                runOnUiThread(() -> fwSummary.setText("Error: " + e.getMessage()));
+            }
+        }).start();
+    }
+
+    private void addFwRuleCard(String ruleSpec) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setBackground(pillBg(COL_SURFACE_ALT, COL_STROKE, 10));
+        row.setPadding(dp(10), dp(8), dp(8), dp(8));
+
+        TextView tv = new TextView(this);
+        tv.setText(ruleSpec);
+        tv.setTextSize(10);
+        tv.setTypeface(Typeface.MONOSPACE);
+        tv.setTextColor(COL_TEXT);
+        row.addView(tv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        if (ruleSpec.startsWith("-A ")) {
+            MaterialButton del = new MaterialButton(this);
+            del.setText("Remove");
+            del.setAllCaps(false);
+            del.setTextSize(10);
+            del.setCornerRadius(dp(8));
+            del.setBackgroundTintList(ColorStateList.valueOf(Color.parseColor("#54211E")));
+            del.setTextColor(COL_TEXT);
+            del.setOnClickListener(v -> {
+                String delCmd = "iptables -D " + ruleSpec.substring(3) + " 2>&1";
+                new Thread(() -> {
+                    try {
+                        Lamp.ssh(targetHost, delCmd);
+                        runOnUiThread(this::loadFirewallRules);
+                    } catch (Exception e) {
+                        runOnUiThread(() -> fwSummary.setText("Remove failed: " + e.getMessage()));
+                    }
+                }).start();
+            });
+            LinearLayout.LayoutParams dpP = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(32));
+            dpP.setMargins(dp(6), 0, 0, 0);
+            row.addView(del, dpP);
+        }
+
+        LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        rp.setMargins(0, 0, 0, dp(6));
+        fwContainer.addView(row, rp);
+    }
+
+    private void promptAddBlockRule() {
+        LinearLayout form = new LinearLayout(this);
+        form.setOrientation(LinearLayout.VERTICAL);
+        form.setPadding(dp(20), dp(10), dp(20), 0);
+
+        final TextInputEditText ipInput = new TextInputEditText(this);
+        ipInput.setHint("IP to block (e.g. 192.168.31.50 or 8.8.8.8)");
+        ipInput.setTextColor(COL_TEXT);
+        ipInput.setHintTextColor(COL_MUTED);
+        ipInput.setSingleLine(true);
+        form.addView(ipInput);
+
+        final TextInputEditText portInput = new TextInputEditText(this);
+        portInput.setHint("Optional TCP port (e.g. 443)");
+        portInput.setInputType(InputType.TYPE_CLASS_NUMBER);
+        portInput.setTextColor(COL_TEXT);
+        portInput.setHintTextColor(COL_MUTED);
+        portInput.setSingleLine(true);
+        form.addView(portInput);
+
+        new AlertDialog.Builder(this)
+                .setTitle("Add Firewall Block Rule")
+                .setView(form)
+                .setPositiveButton("Block", (d, w) -> {
+                    String ip = ipInput.getText() == null ? "" : ipInput.getText().toString().trim().replaceAll("[^0-9./]", "");
+                    String port = portInput.getText() == null ? "" : portInput.getText().toString().trim().replaceAll("[^0-9]", "");
+                    if (ip.isEmpty()) {
+                        return;
+                    }
+                    String cmd = port.isEmpty()
+                            ? "iptables -I FORWARD 1 -d " + ip + " -j DROP 2>&1"
+                            : "iptables -I FORWARD 1 -d " + ip + " -p tcp --dport " + port + " -j DROP 2>&1";
+                    new Thread(() -> {
+                        try {
+                            Lamp.ssh(targetHost, cmd);
+                            runOnUiThread(this::loadFirewallRules);
+                        } catch (Exception e) {
+                            runOnUiThread(() -> fwSummary.setText("Block failed: " + e.getMessage()));
+                        }
+                    }).start();
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private void promptAddPortForward() {
+        LinearLayout form = new LinearLayout(this);
+        form.setOrientation(LinearLayout.VERTICAL);
+        form.setPadding(dp(20), dp(10), dp(20), 0);
+
+        final TextInputEditText nameIn = new TextInputEditText(this);
+        nameIn.setHint("Rule name (e.g. WebServer)");
+        nameIn.setTextColor(COL_TEXT);
+        nameIn.setHintTextColor(COL_MUTED);
+        form.addView(nameIn);
+
+        final TextInputEditText extPort = new TextInputEditText(this);
+        extPort.setHint("External port (e.g. 8080)");
+        extPort.setInputType(InputType.TYPE_CLASS_NUMBER);
+        extPort.setTextColor(COL_TEXT);
+        extPort.setHintTextColor(COL_MUTED);
+        form.addView(extPort);
+
+        final TextInputEditText intIp = new TextInputEditText(this);
+        intIp.setHint("Internal IP (e.g. 192.168.31.100)");
+        intIp.setTextColor(COL_TEXT);
+        intIp.setHintTextColor(COL_MUTED);
+        form.addView(intIp);
+
+        final TextInputEditText intPort = new TextInputEditText(this);
+        intPort.setHint("Internal port (e.g. 80)");
+        intPort.setInputType(InputType.TYPE_CLASS_NUMBER);
+        intPort.setTextColor(COL_TEXT);
+        intPort.setHintTextColor(COL_MUTED);
+        form.addView(intPort);
+
+        new AlertDialog.Builder(this)
+                .setTitle("Add Port Forward (TCP)")
+                .setView(form)
+                .setPositiveButton("Add", (d, w) -> {
+                    String n = (nameIn.getText() == null ? "Forward" : nameIn.getText().toString()).replaceAll("[^a-zA-Z0-9_-]", "");
+                    String ep = (extPort.getText() == null ? "" : extPort.getText().toString()).replaceAll("[^0-9]", "");
+                    String ii = (intIp.getText() == null ? "" : intIp.getText().toString()).replaceAll("[^0-9.]", "");
+                    String ip = (intPort.getText() == null ? "" : intPort.getText().toString()).replaceAll("[^0-9]", "");
+                    if (ep.isEmpty() || ii.isEmpty() || ip.isEmpty()) {
+                        return;
+                    }
+                    String cmd = "uci add firewall redirect >/dev/null && "
+                            + "uci set firewall.@redirect[-1].name='" + n + "' && "
+                            + "uci set firewall.@redirect[-1].src='wan' && "
+                            + "uci set firewall.@redirect[-1].proto='tcp' && "
+                            + "uci set firewall.@redirect[-1].src_dport='" + ep + "' && "
+                            + "uci set firewall.@redirect[-1].dest='lan' && "
+                            + "uci set firewall.@redirect[-1].dest_ip='" + ii + "' && "
+                            + "uci set firewall.@redirect[-1].dest_port='" + ip + "' && "
+                            + "uci set firewall.@redirect[-1].target='DNAT' && "
+                            + "uci commit firewall && /etc/init.d/firewall reload 2>&1 && echo 'Port forward added'";
+                    runNetTool("Add Port Forward " + ep + " -> " + ii + ":" + ip, cmd);
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
     private void addNetChip(ChipGroup group, String label, String cmd) {
         Chip ch = new Chip(this);
         ch.setText(label);
@@ -2408,16 +2647,20 @@ public class Entry extends AppCompatActivity {
         oc.setOrientation(LinearLayout.VERTICAL);
         oc.setPadding(dp(14), dp(12), dp(14), dp(14));
         oc.addView(label("OUTPUT", 11, COL_GREEN));
+        ScrollView svcScroll = new ScrollView(this);
+        svcScroll.setBackground(pillBg(COL_TERM_BG, COL_STROKE, 10));
+        svcScroll.setVerticalScrollBarEnabled(true);
+        makeInnerScrollable(svcScroll);
         svcOutput = new TextView(this);
         svcOutput.setTypeface(Typeface.MONOSPACE);
         svcOutput.setTextSize(11);
         svcOutput.setTextColor(COL_TERM_FG);
-        svcOutput.setBackground(pillBg(COL_TERM_BG, COL_STROKE, 10));
         svcOutput.setPadding(dp(12), dp(10), dp(12), dp(10));
         svcOutput.setText("Select a service or system action above.");
-        LinearLayout.LayoutParams op = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        svcScroll.addView(svcOutput, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        LinearLayout.LayoutParams op = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(220));
         op.setMargins(0, dp(8), 0, 0);
-        oc.addView(svcOutput, op);
+        oc.addView(svcScroll, op);
         outCard.addView(oc);
         LinearLayout.LayoutParams ocp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         ocp.setMargins(0, dp(10), 0, 0);
