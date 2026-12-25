@@ -247,19 +247,16 @@ public class Entry extends AppCompatActivity {
                 in.close();
                 con.disconnect();
                 JSONObject release = new JSONObject(new String(buf.toByteArray(), StandardCharsets.UTF_8));
-                String tag = release.optString("tag_name", "");
-                String version = tag;
-                if (version.startsWith("v")) {
-                    version = version.substring(1);
-                }
-                String current = "";
+                final String tag = release.optString("tag_name", "");
+                final String version = tag.startsWith("v") ? tag.substring(1) : tag;
+                final String current;
                 try {
                     PackageInfo pi = getPackageManager().getPackageInfo(getPackageName(), 0);
                     current = pi.versionName;
                 } catch (Exception e) {
                     current = "?";
                 }
-                String url = "";
+                String foundUrl = "";
                 JSONArray assets = release.optJSONArray("assets");
                 if (assets != null) {
                     for (int i = 0; i < assets.length(); i = i + 1) {
@@ -269,11 +266,12 @@ public class Entry extends AppCompatActivity {
                         }
                         String name = a.optString("name", "");
                         if (name.endsWith(".apk")) {
-                            url = a.optString("browser_download_url", "");
+                            foundUrl = a.optString("browser_download_url", "");
                             break;
                         }
                     }
                 }
+                final String url = foundUrl;
                 if (url.isEmpty()) {
                     new Handler(Looper.getMainLooper()).post(() -> logLine("[upd] " + getString(R.string.update_failed, "no apk asset")));
                     return;
