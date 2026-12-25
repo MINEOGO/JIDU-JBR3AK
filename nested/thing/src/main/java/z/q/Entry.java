@@ -76,15 +76,6 @@ public class Entry extends AppCompatActivity {
         return (int) (v * getResources().getDisplayMetrics().density + 0.5f);
     }
 
-    private int token(int attr, int fallback) {
-        TypedValue tv = new TypedValue();
-        if (getTheme().resolveAttribute(attr, tv, true)) {
-            return tv.data;
-        } else {
-            return fallback;
-        }
-    }
-
     private Drawable svg(String name, String color) {
         try {
             InputStream in = getAssets().open("icons/" + name + ".svg");
@@ -120,8 +111,8 @@ public class Entry extends AppCompatActivity {
         MaterialCardView cv = new MaterialCardView(this);
         cv.setRadius(dp(18));
         cv.setStrokeWidth(dp(1));
-        cv.setStrokeColor(token(com.google.android.material.R.attr.colorOutlineVariant, Color.parseColor("#49454F")));
-        cv.setCardBackgroundColor(token(com.google.android.material.R.attr.colorSurfaceContainerLow, Color.parseColor("#1D1B20")));
+        cv.setStrokeColor(ColorStateList.valueOf(Color.parseColor("#49454F")));
+        cv.setCardBackgroundColor(Color.parseColor("#1D1B20"));
         cv.setCardElevation(0f);
         return cv;
     }
@@ -219,16 +210,16 @@ public class Entry extends AppCompatActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
-        getWindow().setStatusBarColor(token(com.google.android.material.R.attr.colorSurface, Color.parseColor("#141218")));
-        getWindow().setNavigationBarColor(token(com.google.android.material.R.attr.colorSurface, Color.parseColor("#141218")));
+        getWindow().setStatusBarColor(Color.parseColor("#141218"));
+        getWindow().setNavigationBarColor(Color.parseColor("#141218"));
 
         sink = this::logLine;
 
-        int surface = token(com.google.android.material.R.attr.colorSurface, Color.parseColor("#141218"));
-        int onSurface = token(com.google.android.material.R.attr.colorOnSurface, Color.parseColor("#E6E0E9"));
-        int onSurfaceVariant = token(com.google.android.material.R.attr.colorOnSurfaceVariant, Color.parseColor("#CAC4D0"));
-        int primary = token(com.google.android.material.R.attr.colorPrimary, Color.parseColor("#FFB4AB"));
-        int outline = token(com.google.android.material.R.attr.colorOutline, Color.parseColor("#938F99"));
+        int surface = Color.parseColor("#141218");
+        int onSurface = Color.parseColor("#E6E0E9");
+        int onSurfaceVariant = Color.parseColor("#CAC4D0");
+        int primary = Color.parseColor("#FFB4AB");
+        int outline = Color.parseColor("#938F99");
 
         LinearLayout shell = new LinearLayout(this);
         shell.setOrientation(LinearLayout.VERTICAL);
@@ -368,13 +359,14 @@ public class Entry extends AppCompatActivity {
         sshText.setText(getString(R.string.ssh_hint));
         txtCol.addView(sshText);
         successInner.addView(txtCol);
-        MaterialButton copy = new MaterialButton(this, null, 0, com.google.android.material.R.style.Widget_Material3_Button_TonalButton);
+        MaterialButton copy = new MaterialButton(this);
         copy.setIcon(svg("copy", "#E6E0E9"));
         copy.setIconTint(null);
         copy.setIconSize(dp(20));
         copy.setText("");
         copy.setContentDescription(getString(R.string.copy_desc));
         copy.setCornerRadius(dp(14));
+        copy.setBackgroundTintList(ColorStateList.valueOf(Color.parseColor("#1D1B20")));
         copy.setOnClickListener(v -> {
             ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
             if (cm != null) {
@@ -463,7 +455,7 @@ public class Entry extends AppCompatActivity {
         });
         ledInner.addView(wheel);
 
-        MaterialButton off = new MaterialButton(this, null, 0, com.google.android.material.R.style.Widget_Material3_Button_TonalButton);
+        MaterialButton off = new MaterialButton(this);
         off.setText("OFF");
         off.setAllCaps(false);
         off.setIcon(svg("power", "#FFDAD6"));
