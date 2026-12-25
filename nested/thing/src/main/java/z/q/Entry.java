@@ -2790,7 +2790,7 @@ public class Entry extends AppCompatActivity {
                     form.addView(srcPortIn);
 
                     final TextInputEditText destIn = new TextInputEditText(this);
-                    destIn.setHint("Destination IP:port (e.g. 192.168.31.100:8080)");
+                    destIn.setHint("URL or IP:port (e.g. http://example.com or 192.168.31.100:8080)");
                     destIn.setTextColor(COL_TEXT);
                     destIn.setHintTextColor(COL_MUTED);
                     form.addView(destIn);
@@ -2805,30 +2805,65 @@ public class Entry extends AppCompatActivity {
                             .setView(form)
                             .setPositiveButton("Apply", (d3, w3) -> {
                                 String sp = (srcPortIn.getText() == null ? "" : srcPortIn.getText().toString()).replaceAll("[^0-9]", "");
-                                String dst = (destIn.getText() == null ? "" : destIn.getText().toString()).trim().replaceAll("[^0-9.:]", "");
-                                if (sp.isEmpty() || dst.isEmpty()) {
+                                String rawDst = destIn.getText() == null ? "" : destIn.getText().toString().trim();
+                                if (sp.isEmpty() || rawDst.isEmpty()) {
                                     return;
                                 }
-                                String match = "ALL".equals(srcScope) ? "-i br-lan" : "-s " + srcScope;
-                                StringBuilder cmd = new StringBuilder();
-                                if (typeIdx == 0 || typeIdx == 2 || typeIdx == 3 || typeIdx == 5) {
-                                    cmd.append("iptables -t nat -I PREROUTING 1 ").append(match)
-                                            .append(" -p tcp --dport ").append(sp)
-                                            .append(" -j DNAT --to-destination ").append(dst).append(" 2>&1; ");
+                                String destHost = rawDst;
+                                String destPort = sp;
+                                try {
+                                    if (rawDst.startsWith("http://") || rawDst.startsWith("https://")) {
+                                        URI u = new URI(rawDst);
+                                        if (u.getHost() != null && !u.getHost().isEmpty()) {
+                                            destHost = u.getHost();
+                                        }
+                                        if (u.getPort() > 0) {
+                                            destPort = String.valueOf(u.getPort());
+                                        } else {
+                                            destPort = rawDst.startsWith("https://") ? "443" : "80";
+                                        }
+                                    } else if (rawDst.contains(":")) {
+                                        int colon = rawDst.lastIndexOf(':');
+                                        destHost = rawDst.substring(0, colon);
+                                        destPort = rawDst.substring(colon + 1).replaceAll("[^0-9]", "");
+                                        if (destPort.isEmpty()) {
+                                            destPort = sp;
+                                        }
+                                    }
+                                } catch (Exception ignored) {
                                 }
-                                if (typeIdx == 1 || typeIdx == 4 || typeIdx == 5) {
-                                    cmd.append("iptables -t nat -I PREROUTING 1 ").append(match)
-                                            .append(" -p udp --dport ").append(sp)
-                                            .append(" -j DNAT --to-destination ").append(dst).append(" 2>&1; ");
+                                final String safeHost = destHost.replaceAll("[^a-zA-Z0-9.-]", "");
+                                final String safePort = destPort.replaceAll("[^0-9]", "");
+                                if (safeHost.isEmpty() || safePort.isEmpty()) {
+                                    return;
                                 }
-                                String destIp = dst.contains(":") ? dst.substring(0, dst.indexOf(':')) : dst;
-                                cmd.append("iptables -t nat -C POSTROUTING -d ").append(destIp)
-                                        .append(" -j MASQUERADE 2>/dev/null || iptables -t nat -A POSTROUTING -d ")
-                                        .append(destIp).append(" -j MASQUERADE 2>&1");
-                                final String finalCmd = cmd.toString();
+                                final String match = "ALL".equals(srcScope) ? "-i br-lan" : "-s " + srcScope;
+                                redirSummary.setText("Applying redirect to " + safeHost + ":" + safePort + " ...");
                                 new Thread(() -> {
                                     try {
-                                        Lamp.ssh(targetHost, finalCmd);
+                                        String targetIp = safeHost;
+                                        if (!safeHost.matches("^\\d{1,3}(\\.\\d{1,3}){3}$")) {
+                                            String resolved = Lamp.ssh(targetHost, "nslookup '" + safeHost + "' 2>/dev/null | awk '/^Address/ { a=$NF } END { print a }'").trim();
+                                            if (resolved.matches("^\\d{1,3}(\\.\\d{1,3}){3}$")) {
+                                                targetIp = resolved;
+                                            }
+                                        }
+                                        String dst = targetIp + ":" + safePort;
+                                        StringBuilder cmd = new StringBuilder();
+                                        if (typeIdx == 0 || typeIdx == 2 || typeIdx == 3 || typeIdx == 5) {
+                                            cmd.append("iptables -t nat -I PREROUTING 1 ").append(match)
+                                                    .append(" -p tcp --dport ").append(sp)
+                                                    .append(" -j DNAT --to-destination ").append(dst).append(" 2>&1; ");
+                                        }
+                                        if (typeIdx == 1 || typeIdx == 4 || typeIdx == 5) {
+                                            cmd.append("iptables -t nat -I PREROUTING 1 ").append(match)
+                                                    .append(" -p udp --dport ").append(sp)
+                                                    .append(" -j DNAT --to-destination ").append(dst).append(" 2>&1; ");
+                                        }
+                                        cmd.append("iptables -t nat -C POSTROUTING -d ").append(targetIp)
+                                                .append(" -j MASQUERADE 2>/dev/null || iptables -t nat -A POSTROUTING -d ")
+                                                .append(targetIp).append(" -j MASQUERADE 2>&1");
+                                        Lamp.ssh(targetHost, cmd.toString());
                                         runOnUiThread(this::loadRedirectRules);
                                     } catch (Exception e) {
                                         runOnUiThread(() -> redirSummary.setText("Redirect failed: " + e.getMessage()));
