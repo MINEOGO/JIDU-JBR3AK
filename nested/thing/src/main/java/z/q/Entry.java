@@ -40,6 +40,9 @@ import android.widget.TextView;
 
 import androidx.core.content.FileProvider;
 
+import java.net.HttpURLConnection;
+import java.net.URL;
+
 import org.json.JSONArray;
 import org.json.JSONObject;
 
