@@ -249,13 +249,7 @@ public class Entry extends AppCompatActivity {
                 JSONObject release = new JSONObject(new String(buf.toByteArray(), StandardCharsets.UTF_8));
                 final String tag = release.optString("tag_name", "");
                 final String version = tag.startsWith("v") ? tag.substring(1) : tag;
-                final String current;
-                try {
-                    PackageInfo pi = getPackageManager().getPackageInfo(getPackageName(), 0);
-                    current = pi.versionName;
-                } catch (Exception e) {
-                    current = "?";
-                }
+                final String current = installedVersion();
                 String foundUrl = "";
                 JSONArray assets = release.optJSONArray("assets");
                 if (assets != null) {
@@ -342,6 +336,15 @@ public class Entry extends AppCompatActivity {
             startActivity(intent);
         } catch (Exception e) {
             logLine("[upd] " + String.format(Locale.ROOT, getString(R.string.update_failed), e));
+        }
+    }
+
+    private String installedVersion() {
+        try {
+            PackageInfo pi = getPackageManager().getPackageInfo(getPackageName(), 0);
+            return pi.versionName;
+        } catch (Exception e) {
+            return "?";
         }
     }
 
