@@ -8,8 +8,9 @@ android {
         applicationId 'com.mineogo.jidutool'
         minSdk 26
         targetSdk 36
-        versionCode 7
-        versionName '1.6'
+        def ciBuild = System.getenv('GITHUB_RUN_NUMBER')
+        versionCode ciBuild ? (100 + ciBuild.toInteger()) : 7
+        versionName ciBuild ? "1.6.${ciBuild}" : '1.6'
     }
     buildTypes {
         release {

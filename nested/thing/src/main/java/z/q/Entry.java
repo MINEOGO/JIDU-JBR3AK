@@ -41,6 +41,7 @@ import android.view.animation.DecelerateInterpolator;
 import android.view.inputmethod.EditorInfo;
 import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
+import android.widget.ImageButton;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
@@ -94,6 +95,9 @@ public class Entry extends AppCompatActivity {
     private static final int TAB_SSH = 2;
     private static final int TAB_FILES = 3;
     private static final int TAB_STATS = 4;
+    private static final int TAB_NETWORK = 5;
+    private static final int TAB_SERVICES = 6;
+    private static final int TAB_COUNT = 7;
 
     private static final int COL_BG = Color.parseColor("#111015");
     private static final int COL_SURFACE = Color.parseColor("#1A1820");
@@ -113,8 +117,8 @@ public class Entry extends AppCompatActivity {
     private MaterialToolbar toolbar;
     private FrameLayout contentFrame;
     private View shellView;
-    private final View[] tabViews = new View[5];
-    private final LinearLayout[] navItems = new LinearLayout[5];
+    private final View[] tabViews = new View[TAB_COUNT];
+    private final LinearLayout[] navItems = new LinearLayout[TAB_COUNT];
     private int currentTab = TAB_MAIN;
 
     private TextView drawerHostText;
@@ -152,7 +156,14 @@ public class Entry extends AppCompatActivity {
     private TextView fmStatus;
     private String currentPath = "/";
 
-    // Stats tab
+    // Network tools tab
+    private TextInputEditText netHostField;
+    private TextView netOutput;
+    private TextView netStatus;
+
+    // Services tab
+    private TextView svcOutput;
+    private TextView svcStatus;
     private TextView statsHostVal;
     private TextView statsKernelVal;
     private TextView statsUptimeVal;
@@ -731,6 +742,8 @@ public class Entry extends AppCompatActivity {
         tabViews[TAB_SSH] = buildSshTab();
         tabViews[TAB_FILES] = buildFilesTab();
         tabViews[TAB_STATS] = buildStatsTab();
+        tabViews[TAB_NETWORK] = buildNetworkTab();
+        tabViews[TAB_SERVICES] = buildServicesTab();
 
         for (View tv : tabViews) {
             contentFrame.addView(tv, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
@@ -802,14 +815,25 @@ public class Entry extends AppCompatActivity {
         divP.setMargins(dp(8), 0, dp(8), dp(12));
         menu.addView(divider, divP);
 
-        String[] titles = {"Jailbreak", "LED Control", "SSH Terminal", "File Manager", "System Stats"};
-        String[] icons = {"zap", "lightbulb", "terminal", "package", "cpu"};
-        for (int i = 0; i < 5; i++) {
+        ScrollView menuScroll = new ScrollView(this);
+        LinearLayout menuList = new LinearLayout(this);
+        menuList.setOrientation(LinearLayout.VERTICAL);
+
+        String[] titles = {"Jailbreak", "LED Control", "SSH Terminal", "File Manager", "System Stats", "Network Tools", "Services & System"};
+        String[] icons = {"zap", "lightbulb", "terminal", "package", "cpu", "wifi", "shield-check"};
+        for (int i = 0; i < TAB_COUNT; i++) {
+            if (i == 0) {
+                menuList.addView(drawerSectionHeader("CORE"));
+            } else if (i == 2) {
+                menuList.addView(drawerSectionHeader("TERMINAL & FILES"));
+            } else if (i == 4) {
+                menuList.addView(drawerSectionHeader("ROUTER & NETWORK"));
+            }
             final int idx = i;
             LinearLayout row = new LinearLayout(this);
             row.setOrientation(LinearLayout.HORIZONTAL);
             row.setGravity(Gravity.CENTER_VERTICAL);
-            row.setPadding(dp(14), dp(13), dp(14), dp(13));
+            row.setPadding(dp(14), dp(11), dp(14), dp(11));
             row.setClickable(true);
             row.setFocusable(true);
 
@@ -820,7 +844,7 @@ public class Entry extends AppCompatActivity {
 
             TextView tv = new TextView(this);
             tv.setText(titles[i]);
-            tv.setTextSize(15);
+            tv.setTextSize(14);
             tv.setTextColor(COL_TEXT);
             tv.setPadding(dp(14), 0, 0, 0);
             row.addView(tv);
@@ -831,21 +855,31 @@ public class Entry extends AppCompatActivity {
             });
             LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             rp.setMargins(0, dp(2), 0, dp(2));
-            menu.addView(row, rp);
+            menuList.addView(row, rp);
             navItems[i] = row;
         }
-
-        View spacer = new View(this);
-        menu.addView(spacer, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        menuScroll.addView(menuList);
+        menu.addView(menuScroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
         TextView ver = new TextView(this);
         ver.setText("v" + installedVersion() + "  •  JIDU 6j01 / 6j11");
         ver.setTextSize(11);
         ver.setTextColor(COL_MUTED);
-        ver.setPadding(dp(12), dp(8), dp(12), dp(4));
+        ver.setPadding(dp(12), dp(10), dp(12), dp(4));
         menu.addView(ver);
 
         return menu;
+    }
+
+    private TextView drawerSectionHeader(String text) {
+        TextView tv = new TextView(this);
+        tv.setText(text);
+        tv.setTextSize(10);
+        tv.setTextColor(COL_MUTED);
+        tv.setTypeface(Typeface.DEFAULT_BOLD);
+        tv.setLetterSpacing(0.10f);
+        tv.setPadding(dp(14), dp(12), dp(14), dp(4));
+        return tv;
     }
 
     private void switchTab(int tab) {
@@ -855,12 +889,14 @@ public class Entry extends AppCompatActivity {
                 "LED Control",
                 "SSH Terminal",
                 "File Manager",
-                "System Stats"
+                "System Stats",
+                "Network Tools",
+                "Services & System"
         };
         if (toolbar != null) {
             toolbar.setTitle(barTitles[tab]);
         }
-        for (int i = 0; i < 5; i++) {
+        for (int i = 0; i < TAB_COUNT; i++) {
             if (tabViews[i] != null) {
                 if (i == tab) {
                     tabViews[i].setVisibility(View.VISIBLE);
@@ -1071,16 +1107,12 @@ public class Entry extends AppCompatActivity {
         txtCol.addView(sshText);
         successInner.addView(txtCol);
 
-        MaterialButton copy = new MaterialButton(this);
-        copy.setIcon(svg("copy", "#ECE8F2", 18));
-        copy.setIconTint(null);
-        copy.setIconSize(dp(18));
-        copy.setIconPadding(0);
-        copy.setText("");
-        copy.setInsetTop(0);
-        copy.setInsetBottom(0);
-        copy.setCornerRadius(dp(12));
-        copy.setBackgroundTintList(ColorStateList.valueOf(COL_SURFACE_ALT));
+        ImageButton copy = new ImageButton(this);
+        copy.setImageDrawable(svg("copy", "#ECE8F2", 20));
+        copy.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        copy.setBackground(pillBg(COL_SURFACE_ALT, COL_STROKE, 12));
+        copy.setContentDescription(getString(R.string.copy_desc));
+        copy.setPadding(0, 0, 0, 0);
         copy.setOnClickListener(v -> {
             ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
             if (cm != null) {
@@ -1401,11 +1433,39 @@ public class Entry extends AppCompatActivity {
         root.addView(pathCard);
 
         fmStatus = new TextView(this);
-        fmStatus.setText("Tap Reload to browse the router filesystem");
+        fmStatus.setText("Tap Reload to browse • Tap files to edit • Hold to delete");
         fmStatus.setTextSize(11);
         fmStatus.setTextColor(COL_MUTED);
         fmStatus.setPadding(dp(4), dp(8), dp(4), dp(6));
         root.addView(fmStatus);
+
+        LinearLayout actionRow = new LinearLayout(this);
+        actionRow.setOrientation(LinearLayout.HORIZONTAL);
+        MaterialButton newFileBtn = new MaterialButton(this);
+        newFileBtn.setText("+ File");
+        newFileBtn.setAllCaps(false);
+        newFileBtn.setTextSize(12);
+        newFileBtn.setCornerRadius(dp(10));
+        newFileBtn.setBackgroundTintList(ColorStateList.valueOf(COL_SURFACE_ALT));
+        newFileBtn.setTextColor(COL_TEXT);
+        newFileBtn.setOnClickListener(v -> promptCreateEntry(false));
+        actionRow.addView(newFileBtn, new LinearLayout.LayoutParams(0, dp(38), 1f));
+
+        MaterialButton newDirBtn = new MaterialButton(this);
+        newDirBtn.setText("+ Folder");
+        newDirBtn.setAllCaps(false);
+        newDirBtn.setTextSize(12);
+        newDirBtn.setCornerRadius(dp(10));
+        newDirBtn.setBackgroundTintList(ColorStateList.valueOf(COL_SURFACE_ALT));
+        newDirBtn.setTextColor(COL_TEXT);
+        newDirBtn.setOnClickListener(v -> promptCreateEntry(true));
+        LinearLayout.LayoutParams ndp = new LinearLayout.LayoutParams(0, dp(38), 1f);
+        ndp.setMargins(dp(8), 0, 0, 0);
+        actionRow.addView(newDirBtn, ndp);
+
+        LinearLayout.LayoutParams arp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        arp.setMargins(0, 0, 0, dp(8));
+        root.addView(actionRow, arp);
 
         ScrollView scroll = new ScrollView(this);
         fmList = new LinearLayout(this);
@@ -1492,10 +1552,74 @@ public class Entry extends AppCompatActivity {
                 previewFile(next);
             }
         });
+        row.setOnLongClickListener(v -> {
+            String clean = isDir ? name.substring(0, name.length() - 1) : name;
+            String full = "/".equals(currentPath) ? "/" + clean : currentPath + "/" + clean;
+            confirmDelete(full, isDir);
+            return true;
+        });
 
         LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         rp.setMargins(0, 0, 0, dp(6));
         fmList.addView(row, rp);
+    }
+
+    private void promptCreateEntry(boolean isDir) {
+        final TextInputEditText input = new TextInputEditText(this);
+        input.setHint(isDir ? "folder_name" : "filename.txt");
+        input.setTextColor(COL_TEXT);
+        input.setHintTextColor(COL_MUTED);
+        input.setSingleLine(true);
+        LinearLayout wrap = new LinearLayout(this);
+        wrap.setPadding(dp(20), dp(10), dp(20), 0);
+        wrap.addView(input, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        new AlertDialog.Builder(this)
+                .setTitle(isDir ? "New folder in " + currentPath : "New file in " + currentPath)
+                .setView(wrap)
+                .setPositiveButton("Create", (d, w) -> {
+                    String name = input.getText() == null ? "" : input.getText().toString().trim();
+                    if (name.isEmpty()) {
+                        return;
+                    }
+                    String target = "/".equals(currentPath) ? "/" + name : currentPath + "/" + name;
+                    String safe = target.replace("'", "'\\''");
+                    String cmd = isDir ? "mkdir -p '" + safe + "' 2>&1" : "touch '" + safe + "' 2>&1";
+                    new Thread(() -> {
+                        try {
+                            String out = Lamp.ssh(targetHost, cmd);
+                            runOnUiThread(() -> {
+                                fmStatus.setText(out.trim().isEmpty() ? "Created " + name : out.trim());
+                                loadDirectory(currentPath);
+                            });
+                        } catch (Exception e) {
+                            runOnUiThread(() -> fmStatus.setText("Create failed: " + e.getMessage()));
+                        }
+                    }).start();
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private void confirmDelete(String fullPath, boolean isDir) {
+        new AlertDialog.Builder(this)
+                .setTitle("Delete " + (isDir ? "folder?" : "file?"))
+                .setMessage(fullPath)
+                .setPositiveButton("Delete", (d, w) -> {
+                    String safe = fullPath.replace("'", "'\\''");
+                    new Thread(() -> {
+                        try {
+                            String out = Lamp.ssh(targetHost, "rm -rf '" + safe + "' 2>&1");
+                            runOnUiThread(() -> {
+                                fmStatus.setText(out.trim().isEmpty() ? "Deleted " + fullPath : out.trim());
+                                loadDirectory(currentPath);
+                            });
+                        } catch (Exception e) {
+                            runOnUiThread(() -> fmStatus.setText("Delete failed: " + e.getMessage()));
+                        }
+                    }).start();
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
     }
 
     private void previewFile(String path) {
@@ -1504,22 +1628,37 @@ public class Entry extends AppCompatActivity {
         fmStatus.setText("Reading " + path + " ...");
         new Thread(() -> {
             try {
-                String content = Lamp.ssh(host, "head -c 16384 '" + safe + "' 2>&1");
+                String content = Lamp.ssh(host, "head -c 32768 '" + safe + "' 2>&1");
                 runOnUiThread(() -> {
-                    fmStatus.setText("Opened " + path);
+                    fmStatus.setText("Editing " + path);
+                    TextInputEditText editor = new TextInputEditText(this);
+                    editor.setTypeface(Typeface.MONOSPACE);
+                    editor.setTextSize(12);
+                    editor.setTextColor(COL_TERM_FG);
+                    editor.setBackgroundColor(COL_TERM_BG);
+                    editor.setPadding(dp(12), dp(12), dp(12), dp(12));
+                    editor.setGravity(Gravity.TOP | Gravity.START);
+                    editor.setText(content);
                     ScrollView sv = new ScrollView(this);
                     sv.setBackgroundColor(COL_TERM_BG);
-                    TextView tv = new TextView(this);
-                    tv.setTypeface(Typeface.MONOSPACE);
-                    tv.setTextSize(11);
-                    tv.setTextColor(COL_TERM_FG);
-                    tv.setPadding(dp(14), dp(14), dp(14), dp(14));
-                    tv.setText(content.isEmpty() ? "(empty file)" : content);
-                    sv.addView(tv);
+                    sv.addView(editor);
                     new AlertDialog.Builder(this)
                             .setTitle(path)
                             .setView(sv)
-                            .setPositiveButton("Close", null)
+                            .setPositiveButton("Save", (d, w) -> {
+                                String updated = editor.getText() == null ? "" : editor.getText().toString();
+                                String b64 = android.util.Base64.encodeToString(updated.getBytes(StandardCharsets.UTF_8), android.util.Base64.NO_WRAP);
+                                new Thread(() -> {
+                                    try {
+                                        Lamp.ssh(host, "echo '" + b64 + "' | base64 -d > '" + safe + "' 2>&1");
+                                        runOnUiThread(() -> fmStatus.setText("Saved " + path));
+                                    } catch (Exception e) {
+                                        runOnUiThread(() -> fmStatus.setText("Save failed: " + e.getMessage()));
+                                    }
+                                }).start();
+                            })
+                            .setNeutralButton("Delete", (d, w) -> confirmDelete(path, false))
+                            .setNegativeButton("Close", null)
                             .show();
                 });
             } catch (Exception e) {
@@ -1706,6 +1845,318 @@ public class Entry extends AppCompatActivity {
                 runOnUiThread(() -> statsStatus.setText("Error: " + e.getMessage()));
             }
         }).start();
+    }
+
+    private View buildNetworkTab() {
+        ScrollView outer = new ScrollView(this);
+        outer.setFillViewport(true);
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setPadding(dp(16), dp(8), dp(16), dp(24));
+        outer.addView(root);
+
+        netStatus = new TextView(this);
+        netStatus.setText("Run diagnostics or query router network state over SSH");
+        netStatus.setTextSize(12);
+        netStatus.setTextColor(COL_MUTED);
+        netStatus.setPadding(dp(2), 0, dp(2), dp(8));
+        root.addView(netStatus);
+
+        // Quick network actions
+        MaterialCardView actionsCard = card();
+        LinearLayout ac = new LinearLayout(this);
+        ac.setOrientation(LinearLayout.VERTICAL);
+        ac.setPadding(dp(14), dp(12), dp(14), dp(14));
+        ac.addView(label("MONITORING & DISCOVERY", 11, COL_ACCENT));
+
+        ChipGroup group = new ChipGroup(this);
+        addNetChip(group, "Connected Devices", "echo '=== DHCP Leases ==='; cat /tmp/dhcp.leases 2>/dev/null || echo '(none)'; echo '\n=== ARP / Neigh ==='; ip neigh 2>/dev/null || cat /proc/net/arp");
+        addNetChip(group, "Wi-Fi Info", "iwinfo 2>/dev/null || uci show wireless 2>/dev/null || echo 'iwinfo unavailable'");
+        addNetChip(group, "WAN & Routes", "echo '=== Default Route ==='; ip route 2>/dev/null || route -n; echo '\n=== DNS ==='; cat /etc/resolv.conf 2>/dev/null");
+        addNetChip(group, "Interfaces RX/TX", "cat /proc/net/dev");
+        addNetChip(group, "Open Ports", "netstat -lntu 2>/dev/null || ss -lntu 2>/dev/null");
+        addNetChip(group, "Firewall Rules", "iptables -L -n --line-numbers 2>/dev/null | head -n 80");
+        addNetChip(group, "DHCP Config", "cat /etc/config/dhcp 2>/dev/null | head -n 100");
+        addNetChip(group, "Flush DNS", "/etc/init.d/dnsmasq restart 2>&1 && echo 'dnsmasq restarted'");
+        addNetChip(group, "Reload Wi-Fi", "wifi reload 2>&1 && echo 'Wi-Fi reloaded'");
+        LinearLayout.LayoutParams gp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        gp.setMargins(0, dp(8), 0, 0);
+        ac.addView(group, gp);
+        actionsCard.addView(ac);
+        root.addView(actionsCard);
+
+        // Ping / Traceroute / DNS tool
+        MaterialCardView diagCard = card();
+        LinearLayout dc = new LinearLayout(this);
+        dc.setOrientation(LinearLayout.VERTICAL);
+        dc.setPadding(dp(14), dp(12), dp(14), dp(14));
+        dc.addView(label("PING / TRACEROUTE / DNS", 11, COL_ACCENT));
+
+        TextInputLayout hostBox = new TextInputLayout(this);
+        hostBox.setBoxBackgroundMode(TextInputLayout.BOX_BACKGROUND_OUTLINE);
+        hostBox.setHint("Host or IP (e.g. 1.1.1.1)");
+        netHostField = new TextInputEditText(this);
+        netHostField.setText("1.1.1.1");
+        netHostField.setTextColor(COL_TEXT);
+        netHostField.setHintTextColor(COL_MUTED);
+        netHostField.setTextSize(13);
+        netHostField.setTypeface(Typeface.MONOSPACE);
+        netHostField.setSingleLine(true);
+        hostBox.addView(netHostField);
+        LinearLayout.LayoutParams hbp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        hbp.setMargins(0, dp(8), 0, 0);
+        dc.addView(hostBox, hbp);
+
+        LinearLayout btnRow = new LinearLayout(this);
+        btnRow.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams brp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        brp.setMargins(0, dp(8), 0, 0);
+        btnRow.addView(netToolBtn("Ping", () -> {
+            String h = safeNetHost();
+            runNetTool("Ping " + h, "ping -c 4 '" + h + "' 2>&1");
+        }), new LinearLayout.LayoutParams(0, dp(40), 1f));
+        LinearLayout.LayoutParams midP = new LinearLayout.LayoutParams(0, dp(40), 1f);
+        midP.setMargins(dp(6), 0, dp(6), 0);
+        btnRow.addView(netToolBtn("Trace", () -> {
+            String h = safeNetHost();
+            runNetTool("Traceroute " + h, "traceroute -m 12 '" + h + "' 2>&1");
+        }), midP);
+        btnRow.addView(netToolBtn("DNS", () -> {
+            String h = safeNetHost();
+            runNetTool("DNS " + h, "nslookup '" + h + "' 2>&1");
+        }), new LinearLayout.LayoutParams(0, dp(40), 1f));
+        dc.addView(btnRow, brp);
+        diagCard.addView(dc);
+        LinearLayout.LayoutParams dcp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        dcp.setMargins(0, dp(10), 0, 0);
+        root.addView(diagCard, dcp);
+
+        // Output card
+        MaterialCardView outCard = card();
+        LinearLayout oc = new LinearLayout(this);
+        oc.setOrientation(LinearLayout.VERTICAL);
+        oc.setPadding(dp(14), dp(12), dp(14), dp(14));
+        oc.addView(label("OUTPUT", 11, COL_GREEN));
+        netOutput = new TextView(this);
+        netOutput.setTypeface(Typeface.MONOSPACE);
+        netOutput.setTextSize(11);
+        netOutput.setTextColor(COL_TERM_FG);
+        netOutput.setBackground(pillBg(COL_TERM_BG, COL_STROKE, 10));
+        netOutput.setPadding(dp(12), dp(10), dp(12), dp(10));
+        netOutput.setText("Tap any tool above to inspect network state.");
+        LinearLayout.LayoutParams op = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        op.setMargins(0, dp(8), 0, 0);
+        oc.addView(netOutput, op);
+        outCard.addView(oc);
+        LinearLayout.LayoutParams ocp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        ocp.setMargins(0, dp(10), 0, 0);
+        root.addView(outCard, ocp);
+
+        return outer;
+    }
+
+    private void addNetChip(ChipGroup group, String label, String cmd) {
+        Chip ch = new Chip(this);
+        ch.setText(label);
+        ch.setTextSize(12);
+        ch.setTextColor(COL_TEXT);
+        ch.setChipBackgroundColor(ColorStateList.valueOf(COL_SURFACE_ALT));
+        ch.setChipStrokeWidth(dp(1));
+        ch.setChipStrokeColor(ColorStateList.valueOf(COL_STROKE));
+        ch.setOnClickListener(v -> runNetTool(label, cmd));
+        group.addView(ch);
+    }
+
+    private MaterialButton netToolBtn(String text, Runnable action) {
+        MaterialButton b = new MaterialButton(this);
+        b.setText(text);
+        b.setAllCaps(false);
+        b.setTextSize(12);
+        b.setCornerRadius(dp(10));
+        b.setBackgroundTintList(ColorStateList.valueOf(COL_SURFACE_ALT));
+        b.setTextColor(COL_TEXT);
+        b.setOnClickListener(v -> action.run());
+        return b;
+    }
+
+    private String safeNetHost() {
+        String raw = netHostField != null && netHostField.getText() != null ? netHostField.getText().toString().trim() : "";
+        if (raw.isEmpty()) {
+            raw = "1.1.1.1";
+        }
+        return raw.replaceAll("[^a-zA-Z0-9.:_-]", "");
+    }
+
+    private void runNetTool(String title, String cmd) {
+        netStatus.setText("Running: " + title + " ...");
+        final String host = targetHost;
+        new Thread(() -> {
+            try {
+                String out = Lamp.ssh(host, cmd);
+                runOnUiThread(() -> {
+                    netOutput.setText(out.trim().isEmpty() ? "(no output)" : out.trim());
+                    netStatus.setText("Done: " + title);
+                });
+            } catch (Exception e) {
+                runOnUiThread(() -> {
+                    netOutput.setText("[err] " + e.getMessage());
+                    netStatus.setText("Failed: " + title);
+                });
+            }
+        }).start();
+    }
+
+    private View buildServicesTab() {
+        ScrollView outer = new ScrollView(this);
+        outer.setFillViewport(true);
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setPadding(dp(16), dp(8), dp(16), dp(24));
+        outer.addView(root);
+
+        svcStatus = new TextView(this);
+        svcStatus.setText("Manage router services, root password, backups, and logs");
+        svcStatus.setTextSize(12);
+        svcStatus.setTextColor(COL_MUTED);
+        svcStatus.setPadding(dp(2), 0, dp(2), dp(8));
+        root.addView(svcStatus);
+
+        MaterialCardView svcCard = card();
+        LinearLayout sc = new LinearLayout(this);
+        sc.setOrientation(LinearLayout.VERTICAL);
+        sc.setPadding(dp(14), dp(12), dp(14), dp(14));
+        sc.addView(label("SERVICES & POWER", 11, COL_ACCENT));
+        ChipGroup sg = new ChipGroup(this);
+        addSvcChip(sg, "Restart Dropbear", "/etc/init.d/idu-ssh restart 2>&1 || /etc/init.d/dropbear restart 2>&1", false);
+        addSvcChip(sg, "Restart dnsmasq", "/etc/init.d/dnsmasq restart 2>&1 && echo 'dnsmasq restarted'", false);
+        addSvcChip(sg, "Restart Network", "/etc/init.d/network restart 2>&1 && echo 'network restarted'", true);
+        addSvcChip(sg, "Renew WAN", "ifup wan 2>&1 || udhcpc -R 2>&1", false);
+        addSvcChip(sg, "Reboot Router", "reboot", true);
+        LinearLayout.LayoutParams sgp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        sgp.setMargins(0, dp(8), 0, 0);
+        sc.addView(sg, sgp);
+        svcCard.addView(sc);
+        root.addView(svcCard);
+
+        MaterialCardView secCard = card();
+        LinearLayout sec = new LinearLayout(this);
+        sec.setOrientation(LinearLayout.VERTICAL);
+        sec.setPadding(dp(14), dp(12), dp(14), dp(14));
+        sec.addView(label("SECURITY, BACKUP & LOGS", 11, COL_ACCENT));
+        ChipGroup secg = new ChipGroup(this);
+
+        Chip passChip = new Chip(this);
+        passChip.setText("Set Root Password");
+        passChip.setTextSize(12);
+        passChip.setTextColor(COL_TEXT);
+        passChip.setChipBackgroundColor(ColorStateList.valueOf(COL_SURFACE_ALT));
+        passChip.setChipStrokeWidth(dp(1));
+        passChip.setChipStrokeColor(ColorStateList.valueOf(COL_STROKE));
+        passChip.setOnClickListener(v -> promptSetRootPassword());
+        secg.addView(passChip);
+
+        addSvcChip(secg, "Backup /etc/config", "tar -czf /tmp/etc-config-backup.tar.gz /etc/config 2>&1 && ls -lh /tmp/etc-config-backup.tar.gz", false);
+        addSvcChip(secg, "System Logs (logread)", "logread 2>/dev/null | tail -n 80 || dmesg | tail -n 60", false);
+        addSvcChip(secg, "Kernel Log (dmesg)", "dmesg | tail -n 60", false);
+        addSvcChip(secg, "List Config Files", "ls -la /etc/config", false);
+        addSvcChip(secg, "Init Scripts", "ls -la /etc/init.d", false);
+        LinearLayout.LayoutParams secgp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        secgp.setMargins(0, dp(8), 0, 0);
+        sec.addView(secg, secgp);
+        secCard.addView(sec);
+        LinearLayout.LayoutParams secp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        secp.setMargins(0, dp(10), 0, 0);
+        root.addView(secCard, secp);
+
+        MaterialCardView outCard = card();
+        LinearLayout oc = new LinearLayout(this);
+        oc.setOrientation(LinearLayout.VERTICAL);
+        oc.setPadding(dp(14), dp(12), dp(14), dp(14));
+        oc.addView(label("OUTPUT", 11, COL_GREEN));
+        svcOutput = new TextView(this);
+        svcOutput.setTypeface(Typeface.MONOSPACE);
+        svcOutput.setTextSize(11);
+        svcOutput.setTextColor(COL_TERM_FG);
+        svcOutput.setBackground(pillBg(COL_TERM_BG, COL_STROKE, 10));
+        svcOutput.setPadding(dp(12), dp(10), dp(12), dp(10));
+        svcOutput.setText("Select a service or system action above.");
+        LinearLayout.LayoutParams op = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        op.setMargins(0, dp(8), 0, 0);
+        oc.addView(svcOutput, op);
+        outCard.addView(oc);
+        LinearLayout.LayoutParams ocp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        ocp.setMargins(0, dp(10), 0, 0);
+        root.addView(outCard, ocp);
+
+        return outer;
+    }
+
+    private void addSvcChip(ChipGroup group, String label, String cmd, boolean confirm) {
+        Chip ch = new Chip(this);
+        ch.setText(label);
+        ch.setTextSize(12);
+        ch.setTextColor(confirm ? COL_ACCENT : COL_TEXT);
+        ch.setChipBackgroundColor(ColorStateList.valueOf(COL_SURFACE_ALT));
+        ch.setChipStrokeWidth(dp(1));
+        ch.setChipStrokeColor(ColorStateList.valueOf(confirm ? COL_RED : COL_STROKE));
+        ch.setOnClickListener(v -> {
+            if (confirm) {
+                new AlertDialog.Builder(this)
+                        .setTitle(label + "?")
+                        .setMessage("This may briefly disconnect SSH or Wi-Fi.")
+                        .setPositiveButton("Run", (d, w) -> runSvcCmd(label, cmd))
+                        .setNegativeButton("Cancel", null)
+                        .show();
+            } else {
+                runSvcCmd(label, cmd);
+            }
+        });
+        group.addView(ch);
+    }
+
+    private void runSvcCmd(String title, String cmd) {
+        svcStatus.setText("Running: " + title + " ...");
+        final String host = targetHost;
+        new Thread(() -> {
+            try {
+                String out = Lamp.ssh(host, cmd);
+                runOnUiThread(() -> {
+                    svcOutput.setText(out.trim().isEmpty() ? "(done)" : out.trim());
+                    svcStatus.setText("Done: " + title);
+                });
+            } catch (Exception e) {
+                runOnUiThread(() -> {
+                    svcOutput.setText("[err] " + e.getMessage());
+                    svcStatus.setText("Failed: " + title);
+                });
+            }
+        }).start();
+    }
+
+    private void promptSetRootPassword() {
+        final TextInputEditText input = new TextInputEditText(this);
+        input.setHint("New root password");
+        input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        input.setTextColor(COL_TEXT);
+        input.setHintTextColor(COL_MUTED);
+        input.setSingleLine(true);
+        LinearLayout wrap = new LinearLayout(this);
+        wrap.setPadding(dp(20), dp(10), dp(20), 0);
+        wrap.addView(input, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        new AlertDialog.Builder(this)
+                .setTitle("Set root password")
+                .setMessage("Warning: future automated SSH commands in this app assume passwordless root.")
+                .setView(wrap)
+                .setPositiveButton("Set", (d, w) -> {
+                    String pw = input.getText() == null ? "" : input.getText().toString();
+                    if (pw.isEmpty()) {
+                        return;
+                    }
+                    String safe = pw.replace("'", "'\\''");
+                    runSvcCmd("Set root password", "printf '%s\\n%s\\n' '" + safe + "' '" + safe + "' | passwd root 2>&1");
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
     }
 
     private void beginJob() {
