@@ -351,22 +351,22 @@ public class Rig {
                 if ("1".equals(String.valueOf(before.opt("synPacketStatus")))
                         || "true".equals(String.valueOf(before.opt("synPacketStatus")))) {
                     restore.put("synPacketStatus", "1");
-                    restore.put("synPackets", String.valueOf(before.opt("synPackets", "128")));
+                    restore.put("synPackets", before.optString("synPackets", "128"));
                 }
                 if ("1".equals(String.valueOf(before.opt("udpConnectionStatus")))
                         || "true".equals(String.valueOf(before.opt("udpConnectionStatus")))) {
                     restore.put("udpConnectionStatus", "1");
-                    restore.put("udpConnection", String.valueOf(before.opt("udpConnection", "64")));
+                    restore.put("udpConnection", before.optString("udpConnection", "64"));
                 }
                 if ("1".equals(String.valueOf(before.opt("icmpPingStatus")))
                         || "true".equals(String.valueOf(before.opt("icmpPingStatus")))) {
                     restore.put("icmpPingStatus", "1");
-                    restore.put("icmpPing", String.valueOf(before.opt("icmpPing", "20")));
+                    restore.put("icmpPing", before.optString("icmpPing", "20"));
                 }
                 if ("1".equals(String.valueOf(before.opt("icmpControlStatus")))
                         || "true".equals(String.valueOf(before.opt("icmpControlStatus")))) {
                     restore.put("icmpControlStatus", "1");
-                    restore.put("icmpControl", String.valueOf(before.opt("icmpControl", "20")));
+                    restore.put("icmpControl", before.optString("icmpControl", "20"));
                 }
             }
             try {

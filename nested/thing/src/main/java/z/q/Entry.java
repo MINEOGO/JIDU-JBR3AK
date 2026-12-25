@@ -32,9 +32,9 @@ public class Entry extends Activity {
     private EditText passField;
     private TextView log;
     private ScrollView logScroll;
-    private View successCard;
+    private LinearLayout successCard;
     private TextView sshText;
-    private View ledCard;
+    private LinearLayout ledCard;
     private String targetHost;
     private String sshLine;
     private Rig.Sink sink;
@@ -155,7 +155,7 @@ public class Entry extends Activity {
     private void setLed(int color) {
         chosen[0] = color;
         final String h = targetHost;
-        new Thread(() -> Lamp.apply(h, color, sink)).start();
+        new Thread(() -> Lamp.apply(h, color, this::logLine)).start();
     }
 
     @Override
