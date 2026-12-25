@@ -20,13 +20,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 
-/**
- * Lightweight native Liquid Glass styling primitives and real-data animated bar graphs.
- * Uses layered translucent fills, top specular hairlines, and ambient gradients instead of
- * expensive per-view RenderEffect blur passes so scrolling stays smooth at 60 FPS.
- */
 public final class Glass {
-    // Restrained midnight-blue / dark navy palette
     public static final int BG_DEEP = Color.parseColor("#070B14");
     public static final int BG_MID = Color.parseColor("#0B1222");
     public static final int BG_AMBIENT = Color.parseColor("#111B33");
@@ -58,7 +52,6 @@ public final class Glass {
         return (int) (value * ctx.getResources().getDisplayMetrics().density + 0.5f);
     }
 
-    /** Ambient midnight-blue backdrop with soft radial light pools. */
     public static Drawable ambientBackdrop() {
         GradientDrawable base = new GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
@@ -79,12 +72,10 @@ public final class Glass {
         return new LayerDrawable(new Drawable[]{base, glowTop, glowBottom});
     }
 
-    /** Layered translucent glass panel with MintID-inspired directional rim highlight. */
     public static Drawable panel(Context ctx, int fillColor, int borderColor, int radiusDp) {
         return new RimGlassDrawable(dp(ctx, radiusDp), fillColor, dp(ctx, 1));
     }
 
-    /** Custom drawable rendering crisp dark glass with a directional specular rim (no washed-out fog). */
     public static class RimGlassDrawable extends Drawable {
         private final float radius;
         private final int fillColor;
@@ -111,7 +102,6 @@ public final class Glass {
 
             canvas.drawRoundRect(rect, radius, radius, fillPaint);
 
-            // Directional specular rim: bright top-left, quiet middle, soft bottom-right catchlight
             rimPaint.setShader(new LinearGradient(
                     rect.left, rect.top, rect.right, rect.bottom,
                     new int[]{
