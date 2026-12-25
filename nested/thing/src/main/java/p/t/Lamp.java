@@ -18,6 +18,8 @@ import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 
 public class Lamp {
+    public static volatile String sshPassword = "";
+
     public static final int[] PRESETS = new int[]{
             Color.RED, Color.GREEN, Color.BLUE,
             Color.YELLOW, Color.CYAN, Color.MAGENTA, Color.WHITE
@@ -68,6 +70,9 @@ public class Lamp {
     public static String ssh(String host, String cmd) throws Exception {
         JSch js = new JSch();
         Session session = js.getSession("root", host, 22);
+        if (sshPassword != null && !sshPassword.isEmpty()) {
+            session.setPassword(sshPassword);
+        }
         session.setConfig("StrictHostKeyChecking", "no");
         session.setConfig("kex", "curve25519-sha256,diffie-hellman-group14-sha256");
         session.setConfig("server_host_key", "ssh-ed25519,ssh-rsa");
@@ -79,7 +84,7 @@ public class Lamp {
             }
 
             public String getPassword() {
-                return "";
+                return sshPassword != null ? sshPassword : "";
             }
 
             public boolean promptPassword(String m) {

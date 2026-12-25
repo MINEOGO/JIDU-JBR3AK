@@ -90,6 +90,7 @@ public class Entry extends AppCompatActivity {
     private static final String KEY_URL = "last_url";
     private static final String KEY_VERIFIED = "last_verified";
     private static final String KEY_LAST_TAG = "last_release_tag";
+    private static final String KEY_SSH_PASS = "ssh_password";
 
     private static final int TAB_MAIN = 0;
     private static final int TAB_LED = 1;
@@ -162,6 +163,10 @@ public class Entry extends AppCompatActivity {
     private TextView devicesSummary;
     private LinearLayout fwContainer;
     private TextView fwSummary;
+    private LinearLayout redirContainer;
+    private TextView redirSummary;
+    private boolean sshPromptOpen = false;
+    private final List<String[]> lastDevices = new ArrayList<>();
     private TextInputEditText netHostField;
     private TextView netOutput;
     private TextView netStatus;
@@ -445,6 +450,7 @@ public class Entry extends AppCompatActivity {
                 isVerified = false;
                 updateStatusUi("SSH UNVERIFIED", "Port 22 open, handshake failed: " + e.getMessage(), COL_AMBER);
                 logLine("[chk] SSH check failed :: " + e.getMessage());
+                maybePromptSshPassword(e, () -> verifyJailbreak(false));
             }
         }).start();
     }
@@ -717,6 +723,7 @@ public class Entry extends AppCompatActivity {
         prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
         isJailbroken = prefs.getBoolean(KEY_JAILBROKEN, false);
         targetHost = prefs.getString(KEY_HOST, "192.168.31.1");
+        Lamp.sshPassword = prefs.getString(KEY_SSH_PASS, "");
         sshLine = "ssh root@" + targetHost;
         sink = this::logLine;
 
@@ -2062,6 +2069,63 @@ public class Entry extends AppCompatActivity {
         fwcp.setMargins(0, dp(10), 0, 0);
         root.addView(fwCard, fwcp);
 
+        // Traffic Redirect UI Card
+        MaterialCardView redirCard = card();
+        LinearLayout redirInner = new LinearLayout(this);
+        redirInner.setOrientation(LinearLayout.VERTICAL);
+        redirInner.setPadding(dp(14), dp(12), dp(14), dp(14));
+        LinearLayout redirHeader = new LinearLayout(this);
+        redirHeader.setOrientation(LinearLayout.HORIZONTAL);
+        redirHeader.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout redirTitleCol = new LinearLayout(this);
+        redirTitleCol.setOrientation(LinearLayout.VERTICAL);
+        redirTitleCol.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        redirTitleCol.addView(label("TRAFFIC REDIRECT", 11, COL_ACCENT));
+        redirSummary = new TextView(this);
+        redirSummary.setText("Redirect HTTP/DNS/TCP/UDP from a device or all devices");
+        redirSummary.setTextSize(11);
+        redirSummary.setTextColor(COL_MUTED);
+        redirTitleCol.addView(redirSummary);
+        redirHeader.addView(redirTitleCol);
+
+        MaterialButton redirLoadBtn = new MaterialButton(this);
+        redirLoadBtn.setText("Load");
+        redirLoadBtn.setAllCaps(false);
+        redirLoadBtn.setTextSize(12);
+        redirLoadBtn.setCornerRadius(dp(10));
+        redirLoadBtn.setBackgroundTintList(ColorStateList.valueOf(COL_SURFACE_ALT));
+        redirLoadBtn.setTextColor(COL_TEXT);
+        redirLoadBtn.setOnClickListener(v -> loadRedirectRules());
+        redirHeader.addView(redirLoadBtn, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(36)));
+        redirInner.addView(redirHeader);
+
+        TextView httpsNote = new TextView(this);
+        httpsNote.setText("Note: HTTP (80) & DNS (53) redirect cleanly. HTTPS (443) triggers a TLS cert warning unless the destination serves a trusted certificate.");
+        httpsNote.setTextSize(10);
+        httpsNote.setTextColor(COL_AMBER);
+        httpsNote.setPadding(0, dp(6), 0, dp(6));
+        redirInner.addView(httpsNote);
+
+        MaterialButton addRedirBtn = new MaterialButton(this);
+        addRedirBtn.setText("+ Add Redirect Rule");
+        addRedirBtn.setAllCaps(false);
+        addRedirBtn.setTextSize(12);
+        addRedirBtn.setCornerRadius(dp(10));
+        addRedirBtn.setBackgroundTintList(ColorStateList.valueOf(COL_SURFACE_ALT));
+        addRedirBtn.setTextColor(COL_TEXT);
+        addRedirBtn.setOnClickListener(v -> promptAddRedirectRule());
+        redirInner.addView(addRedirBtn, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(38)));
+
+        redirContainer = new LinearLayout(this);
+        redirContainer.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams rconP = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        rconP.setMargins(0, dp(8), 0, 0);
+        redirInner.addView(redirContainer, rconP);
+        redirCard.addView(redirInner);
+        LinearLayout.LayoutParams rcp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        rcp.setMargins(0, dp(10), 0, 0);
+        root.addView(redirCard, rcp);
+
         // Quick network actions
         MaterialCardView actionsCard = card();
         LinearLayout ac = new LinearLayout(this);
@@ -2204,6 +2268,8 @@ public class Entry extends AppCompatActivity {
                         for (String[] d : devices) {
                             addDeviceCard(d[0], d[1], d[2], "1".equals(d[3]));
                         }
+                        lastDevices.clear();
+                        lastDevices.addAll(devices);
                         devicesSummary.setText(devices.size() + " device" + (devices.size() == 1 ? "" : "s") + " connected");
                     }
                 });
@@ -2524,6 +2590,254 @@ public class Entry extends AppCompatActivity {
                             + "uci set firewall.@redirect[-1].target='DNAT' && "
                             + "uci commit firewall && /etc/init.d/firewall reload 2>&1 && echo 'Port forward added'";
                     runNetTool("Add Port Forward " + ep + " -> " + ii + ":" + ip, cmd);
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private boolean isSshAuthError(Throwable e) {
+        if (e == null || e.getMessage() == null) {
+            return false;
+        }
+        String m = e.getMessage().toLowerCase(Locale.ROOT);
+        return m.contains("auth fail") || m.contains("userauth") || m.contains("authentication") || m.contains("password");
+    }
+
+    private void maybePromptSshPassword(Throwable e, Runnable onRetry) {
+        if (!isSshAuthError(e) || sshPromptOpen) {
+            return;
+        }
+        runOnUiThread(() -> {
+            if (sshPromptOpen || isFinishing()) {
+                return;
+            }
+            sshPromptOpen = true;
+            final TextInputEditText pwIn = new TextInputEditText(this);
+            pwIn.setHint("Root SSH password");
+            pwIn.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+            pwIn.setTextColor(COL_TEXT);
+            pwIn.setHintTextColor(COL_MUTED);
+            pwIn.setSingleLine(true);
+            LinearLayout wrap = new LinearLayout(this);
+            wrap.setPadding(dp(20), dp(10), dp(20), 0);
+            wrap.addView(pwIn, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            new AlertDialog.Builder(this)
+                    .setTitle("SSH password required")
+                    .setMessage("The router rejected SSH authentication for root@" + targetHost + ". Enter your SSH password to continue.")
+                    .setView(wrap)
+                    .setOnDismissListener(d -> sshPromptOpen = false)
+                    .setPositiveButton("Connect", (d, w) -> {
+                        String pw = pwIn.getText() == null ? "" : pwIn.getText().toString();
+                        Lamp.sshPassword = pw;
+                        prefs.edit().putString(KEY_SSH_PASS, pw).apply();
+                        if (onRetry != null) {
+                            onRetry.run();
+                        }
+                    })
+                    .setNegativeButton("Cancel", null)
+                    .show();
+        });
+    }
+
+    private void loadRedirectRules() {
+        redirSummary.setText("Loading redirect rules ...");
+        final String host = targetHost;
+        new Thread(() -> {
+            try {
+                String out = Lamp.ssh(host, "iptables -t nat -S PREROUTING 2>/dev/null | grep 'DNAT' || true");
+                final List<String> rules = new ArrayList<>();
+                for (String ln : out.split("\n")) {
+                    String t = ln.trim();
+                    if (!t.isEmpty()) {
+                        rules.add(t);
+                    }
+                }
+                runOnUiThread(() -> {
+                    redirContainer.removeAllViews();
+                    if (rules.isEmpty()) {
+                        TextView empty = new TextView(this);
+                        empty.setText("No active DNAT redirect rules.");
+                        empty.setTextSize(11);
+                        empty.setTextColor(COL_MUTED);
+                        empty.setPadding(dp(4), dp(4), dp(4), dp(4));
+                        redirContainer.addView(empty);
+                        redirSummary.setText("0 active redirects");
+                    } else {
+                        for (String r : rules) {
+                            addRedirectRuleCard(r);
+                        }
+                        redirSummary.setText(rules.size() + " active redirect" + (rules.size() == 1 ? "" : "s"));
+                    }
+                });
+            } catch (Exception e) {
+                runOnUiThread(() -> redirSummary.setText("Error: " + e.getMessage()));
+                maybePromptSshPassword(e, this::loadRedirectRules);
+            }
+        }).start();
+    }
+
+    private void addRedirectRuleCard(String ruleSpec) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setBackground(pillBg(COL_SURFACE_ALT, COL_STROKE, 10));
+        row.setPadding(dp(10), dp(8), dp(8), dp(8));
+
+        TextView tv = new TextView(this);
+        tv.setText(ruleSpec);
+        tv.setTextSize(10);
+        tv.setTypeface(Typeface.MONOSPACE);
+        tv.setTextColor(COL_TEXT);
+        row.addView(tv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        if (ruleSpec.startsWith("-A ")) {
+            MaterialButton del = new MaterialButton(this);
+            del.setText("Remove");
+            del.setAllCaps(false);
+            del.setTextSize(10);
+            del.setCornerRadius(dp(8));
+            del.setBackgroundTintList(ColorStateList.valueOf(Color.parseColor("#54211E")));
+            del.setTextColor(COL_TEXT);
+            del.setOnClickListener(v -> {
+                String delCmd = "iptables -t nat -D " + ruleSpec.substring(3) + " 2>&1";
+                new Thread(() -> {
+                    try {
+                        Lamp.ssh(targetHost, delCmd);
+                        runOnUiThread(this::loadRedirectRules);
+                    } catch (Exception e) {
+                        runOnUiThread(() -> redirSummary.setText("Remove failed: " + e.getMessage()));
+                        maybePromptSshPassword(e, this::loadRedirectRules);
+                    }
+                }).start();
+            });
+            LinearLayout.LayoutParams dpP = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(32));
+            dpP.setMargins(dp(6), 0, 0, 0);
+            row.addView(del, dpP);
+        }
+
+        LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        rp.setMargins(0, 0, 0, dp(6));
+        redirContainer.addView(row, rp);
+    }
+
+    private void promptAddRedirectRule() {
+        final List<String> scopeLabels = new ArrayList<>();
+        final List<String> scopeIps = new ArrayList<>();
+        scopeLabels.add("All devices (br-lan)");
+        scopeIps.add("ALL");
+        for (String[] d : lastDevices) {
+            scopeLabels.add(d[0] + " (" + d[1] + ")");
+            scopeIps.add(d[1]);
+        }
+        scopeLabels.add("Custom device IP...");
+        scopeIps.add("CUSTOM");
+
+        final String[] typeLabels = {
+                "HTTP (TCP 80)",
+                "DNS (UDP 53)",
+                "HTTPS (TCP 443 — cert warning)",
+                "TCP (custom port)",
+                "UDP (custom port)",
+                "Both TCP + UDP (custom port)"
+        };
+
+        new AlertDialog.Builder(this)
+                .setTitle("1. Select device(s) to redirect")
+                .setItems(scopeLabels.toArray(new String[0]), (d1, devIdx) -> {
+                    String chosen = scopeIps.get(devIdx);
+                    if ("CUSTOM".equals(chosen)) {
+                        final TextInputEditText customIp = new TextInputEditText(this);
+                        customIp.setHint("e.g. 192.168.31.50");
+                        customIp.setTextColor(COL_TEXT);
+                        customIp.setHintTextColor(COL_MUTED);
+                        LinearLayout w = new LinearLayout(this);
+                        w.setPadding(dp(20), dp(10), dp(20), 0);
+                        w.addView(customIp);
+                        new AlertDialog.Builder(this)
+                                .setTitle("Enter device IP")
+                                .setView(w)
+                                .setPositiveButton("Next", (dx, wx) -> {
+                                    String ip = customIp.getText() == null ? "" : customIp.getText().toString().trim().replaceAll("[^0-9.]", "");
+                                    if (!ip.isEmpty()) {
+                                        pickRedirectType(ip, typeLabels);
+                                    }
+                                })
+                                .setNegativeButton("Cancel", null)
+                                .show();
+                    } else {
+                        pickRedirectType(chosen, typeLabels);
+                    }
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private void pickRedirectType(String srcScope, String[] typeLabels) {
+        new AlertDialog.Builder(this)
+                .setTitle("2. Select request type")
+                .setItems(typeLabels, (d2, typeIdx) -> {
+                    String defaultPort = typeIdx == 0 ? "80" : (typeIdx == 1 ? "53" : (typeIdx == 2 ? "443" : "80"));
+                    LinearLayout form = new LinearLayout(this);
+                    form.setOrientation(LinearLayout.VERTICAL);
+                    form.setPadding(dp(20), dp(10), dp(20), 0);
+
+                    final TextInputEditText srcPortIn = new TextInputEditText(this);
+                    srcPortIn.setHint("Source port (e.g. " + defaultPort + ")");
+                    srcPortIn.setText(defaultPort);
+                    srcPortIn.setInputType(InputType.TYPE_CLASS_NUMBER);
+                    srcPortIn.setTextColor(COL_TEXT);
+                    srcPortIn.setHintTextColor(COL_MUTED);
+                    form.addView(srcPortIn);
+
+                    final TextInputEditText destIn = new TextInputEditText(this);
+                    destIn.setHint("Destination IP:port (e.g. 192.168.31.100:8080)");
+                    destIn.setTextColor(COL_TEXT);
+                    destIn.setHintTextColor(COL_MUTED);
+                    form.addView(destIn);
+
+                    String msg = typeIdx == 2
+                            ? "HTTPS note: browsers will show a TLS certificate warning unless the destination serves a valid trusted cert."
+                            : "Traffic matching this rule will be DNAT'd to the destination address.";
+
+                    new AlertDialog.Builder(this)
+                            .setTitle("3. Redirect destination")
+                            .setMessage(msg)
+                            .setView(form)
+                            .setPositiveButton("Apply", (d3, w3) -> {
+                                String sp = (srcPortIn.getText() == null ? "" : srcPortIn.getText().toString()).replaceAll("[^0-9]", "");
+                                String dst = (destIn.getText() == null ? "" : destIn.getText().toString()).trim().replaceAll("[^0-9.:]", "");
+                                if (sp.isEmpty() || dst.isEmpty()) {
+                                    return;
+                                }
+                                String match = "ALL".equals(srcScope) ? "-i br-lan" : "-s " + srcScope;
+                                StringBuilder cmd = new StringBuilder();
+                                if (typeIdx == 0 || typeIdx == 2 || typeIdx == 3 || typeIdx == 5) {
+                                    cmd.append("iptables -t nat -I PREROUTING 1 ").append(match)
+                                            .append(" -p tcp --dport ").append(sp)
+                                            .append(" -j DNAT --to-destination ").append(dst).append(" 2>&1; ");
+                                }
+                                if (typeIdx == 1 || typeIdx == 4 || typeIdx == 5) {
+                                    cmd.append("iptables -t nat -I PREROUTING 1 ").append(match)
+                                            .append(" -p udp --dport ").append(sp)
+                                            .append(" -j DNAT --to-destination ").append(dst).append(" 2>&1; ");
+                                }
+                                String destIp = dst.contains(":") ? dst.substring(0, dst.indexOf(':')) : dst;
+                                cmd.append("iptables -t nat -C POSTROUTING -d ").append(destIp)
+                                        .append(" -j MASQUERADE 2>/dev/null || iptables -t nat -A POSTROUTING -d ")
+                                        .append(destIp).append(" -j MASQUERADE 2>&1");
+                                final String finalCmd = cmd.toString();
+                                new Thread(() -> {
+                                    try {
+                                        Lamp.ssh(targetHost, finalCmd);
+                                        runOnUiThread(this::loadRedirectRules);
+                                    } catch (Exception e) {
+                                        runOnUiThread(() -> redirSummary.setText("Redirect failed: " + e.getMessage()));
+                                        maybePromptSshPassword(e, this::loadRedirectRules);
+                                    }
+                                }).start();
+                            })
+                            .setNegativeButton("Cancel", null)
+                            .show();
                 })
                 .setNegativeButton("Cancel", null)
                 .show();
