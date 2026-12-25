@@ -30,20 +30,21 @@
 | <img src="docs/icons/shield-check.svg" width="16" alt="" /> **State Memory & Verification** | Remembers whether your router is already unlocked and verifies live root SSH (`id -u == 0`) on launch and anytime with the **Verify** button. |
 | <img src="docs/icons/lightbulb.svg" width="16" alt="" /> **RGB LED Control** | 7 color presets, an interactive HSV color wheel, live preview swatch, and an instant OFF button. |
 | <img src="docs/icons/terminal.svg" width="16" alt="" /> **SSH Terminal** | Built-in remote shell with quick command chips (`uname -a`, `uptime`, `free -m`, `df -h`, `ps`, `ls /etc`) and smooth auto-scrolling output. |
-| <img src="docs/icons/package.svg" width="16" alt="" /> **File Manager** | Browse directories on the router over SSH and preview text/config files directly inside the app. |
-| <img src="docs/icons/cpu.svg" width="16" alt="" /> **System Stats** | Live dashboard showing host, kernel, uptime, load average, RAM usage, and flash storage with visual progress bars. |
+| <img src="docs/icons/package.svg" width="16" alt="" /> **Interactive File Manager** | Browse `/`, create files and folders, edit &amp; save configs directly over SSH, and delete entries with confirmation. |
+| <img src="docs/icons/cpu.svg" width="16" alt="" /> **Live System Stats** | Real-time dashboard (updates every 2.5s) with smooth rolling counters, progress bars, and auto-scaling memory units (`B`/`KB`/`MB`/`GB`). |
+| <img src="docs/icons/wifi.svg" width="16" alt="" /> **Connected Devices** | Clean per-device cards showing hostname, IP, MAC, and live `ONLINE`/`BLOCKED` status — with one-tap **Block/Unblock**, **Speed Limit**, and quick actions. |
+| <img src="docs/icons/shield-check.svg" width="16" alt="" /> **Firewall &amp; Port Forwards** | View and remove active `DROP`/`REJECT` rules, add new IP/port blocks, create TCP port forwards, and reload the firewall without typing raw commands. |
+| <img src="docs/icons/radio.svg" width="16" alt="" /> **Services &amp; Diagnostics** | Restart Dropbear/dnsmasq/network, renew WAN, reboot router, set a root password, back up `/etc/config`, inspect `logread`/`dmesg`, and run Ping/Traceroute/DNS. |
 | <img src="docs/icons/camera.svg" width="16" alt="" /> **Built-in Screenshots** | Tap the camera button in the top bar to save a PNG straight to `Pictures/airfiber-jbr3ak`. |
-| <img src="docs/icons/download.svg" width="16" alt="" /> **In-App Updates** | Checks GitHub Releases, downloads the newest APK, and hands it off to Android's installer. |
+| <img src="docs/icons/download.svg" width="16" alt="" /> **Signed In-App Updates** | Every release APK is consistently signed with CI secrets and tagged with its exact build version, so updates install cleanly without conflicts. |
 
 ## 🧭 Navigation
 
 Open the **hamburger menu** in the top-left corner to jump between:
 
-- **Jailbreak** — URL/password input, live status badge, Verify button, fixed-height auto-scrolling console, and SSH quick-copy card
-- **LED Control** — presets, color wheel, preview dot, and OFF toggle
-- **SSH Terminal** — run commands over root SSH with quick chips
-- **File Manager** — browse `/` and inspect files
-- **System Stats** — kernel, uptime, load, memory, and storage at a glance
+- **Core:** Jailbreak, LED Control
+- **Terminal & Files:** SSH Terminal, File Manager (browse, create, edit, delete)
+- **Router & Network:** System Stats (live), Network Tools (Connected Devices, Firewall &amp; Port Forwards, Ping/Traceroute/DNS), Services &amp; System (restarts, backups, root password, logs)
 
 ## ⚙️ How the Unlock Works
 
@@ -95,3 +96,9 @@ GitHub Actions automatically builds and publishes a release APK on every push to
 ## 📄 License
 
 Released under the [MIT License](LICENSE). Clean-room implementation of the router's JSON-RPC API. UI icons from [Lucide](https://lucide.dev) (ISC License, see [docs/icons/LICENSE](docs/icons/LICENSE)).
+
+---
+
+<p align="center">
+  If <strong>airfiber jbr3ak</strong> helped unlock or manage your router, consider leaving a <strong>⭐ star</strong> so others can find it!
+</p>
