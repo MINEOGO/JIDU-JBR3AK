@@ -1,70 +1,97 @@
 <p align="center">
-  <img src="docs/icons/zap.svg" width="72" alt="" />
-  <img src="docs/icons/wifi.svg" width="48" alt="" />
-  <img src="docs/icons/terminal.svg" width="48" alt="" />
-  <img src="docs/icons/radio.svg" width="48" alt="" />
+  <img src="docs/icons/zap.svg" width="76" alt="airfiber jbr3ak logo" />
 </p>
 
-# airfiber jbr3ak
+<h1 align="center">airfiber jbr3ak</h1>
 
-<img src="docs/icons/smartphone.svg" width="20" alt="" /> Material 3 Android application for enabling persistent root SSH on Jio JIDU 6j01 / 6j11 routers over the local network, then testing the front-panel RGB LED over that SSH session. Built with Google's [Material Components for Android](https://github.com/material-components/material-components-android) (`com.google.android.material:material:1.14.0`): `MaterialToolbar`, outlined `TextInputLayout` / `TextInputEditText`, `MaterialButton`, `MaterialCardView`, `ChipGroup`, and `LinearProgressIndicator`, on a `Theme.Material3.Dark.NoActionBar` tonal palette. Supports Android 8.0 (API 26) through Android 16 (API 36).
+<p align="center">
+  <strong>One-tap root SSH unlock &amp; control panel for Jio JIDU 6j01 / 6j11 routers — right from your Android phone.</strong>
+</p>
 
-Licensed under the [MIT License](LICENSE). Free and open-source software.
+<p align="center">
+  <img src="https://img.shields.io/badge/Android-8.0%20–%2016-3DDC84?style=for-the-badge&logo=android&logoColor=white" alt="Android 8-16" />
+  <img src="https://img.shields.io/badge/Target-JIDU%206j01%20%2F%206j11-FF5252?style=for-the-badge&logo=wifi&logoColor=white" alt="JIDU 6j01 / 6j11" />
+  <img src="https://img.shields.io/badge/License-MIT-7C4DFF?style=for-the-badge" alt="MIT License" />
+  <a href="https://github.com/MINEOGO/JIDU-JBR3AK/releases/latest">
+    <img src="https://img.shields.io/github/v/release/MINEOGO/JIDU-JBR3AK?style=for-the-badge&color=00BFA5&label=Latest%20APK" alt="Latest Release" />
+  </a>
+</p>
 
-## <img src="docs/icons/shield-check.svg" width="22" alt="" /> Disclaimer and responsibility
+---
 
-The owner, maintainer, copyright holder, and contributors take **no responsibility** for anything that happens as a result of using this software. There is no warranty of any kind. By using it you accept all risk, including loss of warranty, breach of service terms, service interruption, configuration damage, or permanent hardware damage.
+> [!WARNING]
+> **Use only on routers you own.** Unlocking or modifying router firmware carries risk of warranty loss, service interruption, or damage. You assume all responsibility for running this tool. Not affiliated with Jio, Reliance, Sercomm, MediaTek, Qualcomm, or OpenWrt.
 
-Use this only on hardware you own or are explicitly authorized to modify. Do not point it at a network or device you do not control. The maintainer does not endorse or encourage unauthorized access to any system and accepts no liability for misuse by third parties.
+## ✨ Features
 
-This project is independent and is not affiliated with, endorsed by, or connected to Jio, Reliance Jio Infocomm, Sercomm, MediaTek, Qualcomm, or OpenWrt. All trademarks belong to their respective owners.
+| Feature | What it does |
+| :--- | :--- |
+| <img src="docs/icons/zap.svg" width="16" alt="" /> **One-Tap Jailbreak** | Runs both unlock routes automatically over your LAN and installs persistent root SSH (`/etc/init.d/idu-ssh`) that survives reboots. |
+| <img src="docs/icons/shield-check.svg" width="16" alt="" /> **State Memory & Verification** | Remembers whether your router is already unlocked and verifies live root SSH (`id -u == 0`) on launch and anytime with the **Verify** button. |
+| <img src="docs/icons/lightbulb.svg" width="16" alt="" /> **RGB LED Control** | 7 color presets, an interactive HSV color wheel, live preview swatch, and an instant OFF button. |
+| <img src="docs/icons/terminal.svg" width="16" alt="" /> **SSH Terminal** | Built-in remote shell with quick command chips (`uname -a`, `uptime`, `free -m`, `df -h`, `ps`, `ls /etc`) and smooth auto-scrolling output. |
+| <img src="docs/icons/package.svg" width="16" alt="" /> **File Manager** | Browse directories on the router over SSH and preview text/config files directly inside the app. |
+| <img src="docs/icons/cpu.svg" width="16" alt="" /> **System Stats** | Live dashboard showing host, kernel, uptime, load average, RAM usage, and flash storage with visual progress bars. |
+| <img src="docs/icons/camera.svg" width="16" alt="" /> **Built-in Screenshots** | Tap the camera button in the top bar to save a PNG straight to `Pictures/airfiber-jbr3ak`. |
+| <img src="docs/icons/download.svg" width="16" alt="" /> **In-App Updates** | Checks GitHub Releases, downloads the newest APK, and hands it off to Android's installer. |
 
-**Public repository hygiene:** no personal router passwords, Wi-Fi keys, serial numbers, or device backups are committed here. The built-in defaults are the stock management URL `https://192.168.31.1` and the documented factory password `Jiocentrum`; enter your own admin password in the app field. Do not paste real credentials into issues, pull requests, or screenshots.
+## 🧭 Navigation
 
-## <img src="docs/icons/cpu.svg" width="22" alt="" /> What the app does
+Open the **hamburger menu** in the top-left corner to jump between:
 
-<img src="docs/icons/zap.svg" width="18" alt="" /> Takes a router admin URL and password, pre-filled with defaults when left blank. The big red **start jb** button runs two injection routes in order and prints verbose timestamped logs to an inset terminal:
+- **Jailbreak** — URL/password input, live status badge, Verify button, fixed-height auto-scrolling console, and SSH quick-copy card
+- **LED Control** — presets, color wheel, preview dot, and OFF toggle
+- **SSH Terminal** — run commands over root SSH with quick chips
+- **File Manager** — browse `/` and inspect files
+- **System Stats** — kernel, uptime, load, memory, and storage at a glance
 
-1. `setDosPreventions` / `icmpControl` — serves the installer on an unprivileged LAN port (`8080`) that the router fetches itself, then restores the previous DoS-prevention settings.
-2. `changeUserPassword` / password-history hash — direct in-band `passwd -d root` and `dropbear -p 22` bootstrap when the first route does not land.
+## ⚙️ How the Unlock Works
 
-<img src="docs/icons/key-round.svg" width="18" alt="" /> Installer writes `/etc/init.d/idu-ssh` (`START=99`) so Dropbear survives reboots (the vendor's `/etc/init.d/dropbear` disables SSH on Release boots and there is no `/etc/init.d/rc.local`).
+```mermaid
+flowchart LR
+    A["Phone on LAN<br/>(starts HTTP :8080)"] --> B["Router WCGI Login"]
+    B --> C["Route 1: setDosPreventions<br/>(icmpControl callback)"]
+    C -->|"Fetches installer"| D["Persistent Dropbear<br/>(/etc/init.d/idu-ssh)"]
+    C -.->|"If blocked"| E["Route 2: changeUserPassword<br/>(direct bootstrap)"]
+    E --> D
+    D --> F["Root SSH Verified<br/>(uid = 0 on :22)"]
+```
 
-<img src="docs/icons/terminal.svg" width="18" alt="" /> On success reveals an SSH command (`ssh root@<host>`) with an SVG copy button, and an LED test panel.
+1. **Route 1 (`setDosPreventions` / `icmpControl`)** — hosts a small installer on port `8080`, triggers the router to fetch and run it, then restores the previous DoS prevention settings.
+2. **Route 2 (`changeUserPassword`)** — fallback direct bootstrap running `passwd -d root` and starting `dropbear -p 22` if Route 1 doesn't land.
+3. **Persistence** — writes `/etc/init.d/idu-ssh` (`START=99`) so SSH stays enabled across reboots.
 
-<img src="docs/icons/lightbulb.svg" width="18" alt="" /> LED test panel: 7 preset colour swatches (red, green, blue, yellow, cyan, magenta, white), a hand-drawn HSV colour wheel with no brightness control, and an SVG power button that turns the LED off. Commands write `0` or `255` to `/sys/class/leds/led0_r/brightness`, `/sys/class/leds/led0_g/brightness`, and `/sys/class/leds/led0_b/brightness` over the root SSH session via JSch (`com.github.mwiede:jsch`, BSD-3-Clause / ISC).
+> [!TIP]
+> Make sure your phone and router are on the **same LAN/subnet** with **VPN off** and **AP/client isolation disabled**, since the router connects back to your phone on port `8080`.
 
-The three RGB channels on these boards are binary GPIO outputs. The colour wheel therefore maps the picked colour to the nearest on/off RGB combination; there is no dimming or brightness channel on this hardware.
+> [!NOTE]
+> The installer clears the `root` password (`passwd -d root`) so passwordless `ssh root@<router>` works on your local network. Set your own password with `passwd` once you're logged in.
 
-<img src="docs/icons/camera.svg" width="18" alt="" /> Screenshots are allowed: the window clears `FLAG_SECURE` so OS screen capture works, and the header camera button saves a PNG of the app to `Pictures/airfiber-jbr3ak` (or the app's external pictures directory on Android 8–9).
+## 📦 Download & Install
 
-<img src="docs/icons/radio.svg" width="18" alt="" /> Auto-update: the overflow **check for updates** button polls the GitHub Releases API, compares the latest tag against the installed version, downloads the APK to the app cache, and prompts to install. Installation hands off to the package installer, so the running app does not restart. Requires installing from unknown sources for this app.
+Grab the latest APK from the [**Releases page**](https://github.com/MINEOGO/JIDU-JBR3AK/releases/latest) and install it on Android 8.0 or newer.
 
-## <img src="docs/icons/package.svg" width="22" alt="" /> Building with GitHub Actions
-
-The repository compiles automatically on every push to `main` and pull request, and can also be triggered manually from **Actions → build apk → Run workflow**. Every `main` push or manual run publishes a GitHub Release (`v1.6.<build>`) with the installable APK attached.
-
-1. `.github/workflows/build.yml` starts an `ubuntu-latest` runner.
-2. `actions/setup-java@v4` installs Temurin JDK 17.
-3. `android-actions/setup-android@v3` installs the Android command-line tools; `sdkmanager` adds `platforms;android-36` and `build-tools;36.0.0`.
-4. `./gradlew assembleDebug --no-daemon --stacktrace` resolves Gradle 8.13, Android Gradle Plugin 8.13.2, Material 1.14.0, JSch 0.2.26 and AndroidSVG 1.4 from Google Maven and Maven Central, then builds the APK with `compileSdk 36` and `targetSdk 36`.
-5. `actions/upload-artifact@v4` publishes `airfiber-jbr3ak-debug`, and `softprops/action-gh-release@v2` attaches `airfiber-jbr3ak-1.6.apk` to the run's GitHub Release. Download it from **Releases** (or the run's Artifacts section) and install on Android 8.0 through Android 16 with `adb install` or by opening the file on the phone.
-
-Android 16 (API 36) enforces edge-to-edge for `targetSdk 36`; the app applies system-bar insets to its root view so the controls stay clear of the status and navigation bars.
-
-Local build with the same toolchain:
+<details>
+<summary><strong>🛠️ Building from source</strong></summary>
 
 ```sh
 export ANDROID_HOME=/path/to/android-sdk
 ./gradlew assembleDebug
 ```
 
-## <img src="docs/icons/radio.svg" width="22" alt="" /> Notes
+GitHub Actions automatically builds and publishes a release APK on every push to `main` (and via manual dispatch under **Actions → build apk → Run workflow**).
 
-- Phone and router must share the same LAN and subnet, with AP/client isolation off and no VPN active, because the router initiates the callback to the phone on port 8080.
-- The installer clears root's password (`passwd -d root`), so passwordless `ssh root@<router>` works from the LAN until you set one with `passwd` over SSH.
-- The app code is a clean-room implementation of the router's own JSON-RPC API. It does not bundle or derive from `idu-unlock`, which is licensed under PolyForm Noncommercial 1.0.0.
+</details>
 
-## <img src="docs/icons/scale.svg" width="22" alt="" /> License and icons
+<details>
+<summary><strong>🔐 Defaults &amp; repo hygiene</strong></summary>
 
-App code: MIT ([LICENSE](LICENSE)). All UI icons are premade [Lucide](https://lucide.dev) SVGs (ISC License, see [docs/icons/LICENSE](docs/icons/LICENSE)), loaded from `assets/icons/` at runtime through AndroidSVG. Coloured copies in `docs/icons/` power the graphics in this README; the launcher foreground is the same Lucide Zap converted to an Android VectorDrawable because the launcher manifest requires a drawable resource. No emoji are used anywhere in the app.
+- Default admin URL: `https://192.168.31.1`
+- Default factory password: `Jiocentrum`
+- No personal credentials, Wi-Fi keys, serial numbers, or device backups are committed to this repository. Please scrub them from issues and screenshots too.
+
+</details>
+
+## 📄 License
+
+Released under the [MIT License](LICENSE). Clean-room implementation of the router's JSON-RPC API. UI icons from [Lucide](https://lucide.dev) (ISC License, see [docs/icons/LICENSE](docs/icons/LICENSE)).

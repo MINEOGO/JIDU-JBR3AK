@@ -1,22 +1,25 @@
 package com.mineogo.jidutool;
 
+import android.animation.ObjectAnimator;
+import android.annotation.SuppressLint;
 import android.app.AlertDialog;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.pm.PackageInfo;
-import android.content.pm.PackageManager;
 import android.content.res.ColorStateList;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.Typeface;
+import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
-import android.graphics.drawable.PictureDrawable;
+import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.ShapeDrawable;
 import android.graphics.drawable.shapes.OvalShape;
 import android.net.Uri;
@@ -27,26 +30,27 @@ import android.os.Handler;
 import android.os.Looper;
 import android.provider.MediaStore;
 import android.text.InputType;
-import android.text.method.ScrollingMovementMethod;
 import android.view.Gravity;
 import android.view.Menu;
 import android.view.MenuItem;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
+import android.view.animation.DecelerateInterpolator;
+import android.view.inputmethod.EditorInfo;
+import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
-import androidx.core.content.FileProvider;
-
-import java.net.HttpURLConnection;
-import java.net.URL;
-
-import org.json.JSONArray;
-import org.json.JSONObject;
-
 import androidx.appcompat.app.AppCompatActivity;
+import androidx.core.content.FileProvider;
+import androidx.core.view.GravityCompat;
+import androidx.drawerlayout.widget.DrawerLayout;
 
 import com.caverock.androidsvg.SVG;
 import com.google.android.material.appbar.MaterialToolbar;
@@ -58,30 +62,111 @@ import com.google.android.material.progressindicator.LinearProgressIndicator;
 import com.google.android.material.textfield.TextInputEditText;
 import com.google.android.material.textfield.TextInputLayout;
 
+import org.json.JSONArray;
+import org.json.JSONObject;
+
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URI;
+import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Date;
+import java.util.List;
 import java.util.Locale;
 
 public class Entry extends AppCompatActivity {
+    private static final String PREFS = "jidu_prefs";
+    private static final String KEY_JAILBROKEN = "is_jailbroken";
+    private static final String KEY_HOST = "jailbroken_host";
+    private static final String KEY_URL = "last_url";
+    private static final String KEY_VERIFIED = "last_verified";
+
+    private static final int TAB_MAIN = 0;
+    private static final int TAB_LED = 1;
+    private static final int TAB_SSH = 2;
+    private static final int TAB_FILES = 3;
+    private static final int TAB_STATS = 4;
+
+    private static final int COL_BG = Color.parseColor("#111015");
+    private static final int COL_SURFACE = Color.parseColor("#1A1820");
+    private static final int COL_SURFACE_ALT = Color.parseColor("#23202B");
+    private static final int COL_STROKE = Color.parseColor("#353142");
+    private static final int COL_TEXT = Color.parseColor("#ECE8F2");
+    private static final int COL_MUTED = Color.parseColor("#A59EB3");
+    private static final int COL_ACCENT = Color.parseColor("#FF8A80");
+    private static final int COL_GREEN = Color.parseColor("#7CE38B");
+    private static final int COL_AMBER = Color.parseColor("#F5C451");
+    private static final int COL_RED = Color.parseColor("#D93829");
+    private static final int COL_TERM_BG = Color.parseColor("#0B0A0F");
+    private static final int COL_TERM_FG = Color.parseColor("#9CE6A8");
+
+    private SharedPreferences prefs;
+    private DrawerLayout drawer;
+    private MaterialToolbar toolbar;
+    private FrameLayout contentFrame;
+    private View shellView;
+    private final View[] tabViews = new View[5];
+    private final LinearLayout[] navItems = new LinearLayout[5];
+    private int currentTab = TAB_MAIN;
+
+    private TextView drawerHostText;
+    private TextView drawerStatusBadge;
+
+    // Main tab
     private TextInputEditText urlField;
     private TextInputEditText passField;
+    private TextView statusBadge;
+    private TextView statusDetail;
+    private MaterialButton verifyButton;
+    private MaterialButton startButton;
+    private LinearProgressIndicator progress;
     private TextView log;
     private ScrollView logScroll;
+    private ObjectAnimator logScrollAnim;
     private MaterialCardView successCard;
     private TextView sshText;
-    private MaterialCardView ledCard;
-    private LinearProgressIndicator progress;
-    private MaterialButton startButton;
+
+    // LED tab
+    private View ledPreviewDot;
+    private TextView ledStatusText;
     private Chip[] chips;
-    private View shellView;
-    private String targetHost;
-    private String sshLine;
+
+    // SSH tab
+    private TextView sshOutput;
+    private ScrollView sshScroll;
+    private ObjectAnimator sshScrollAnim;
+    private TextInputEditText sshCmdField;
+    private TextView sshHostLabel;
+
+    // File manager tab
+    private TextView fmPathText;
+    private LinearLayout fmList;
+    private TextView fmStatus;
+    private String currentPath = "/";
+
+    // Stats tab
+    private TextView statsHostVal;
+    private TextView statsKernelVal;
+    private TextView statsUptimeVal;
+    private TextView statsLoadVal;
+    private TextView statsMemVal;
+    private ProgressBar statsMemBar;
+    private TextView statsDiskVal;
+    private ProgressBar statsDiskBar;
+    private TextView statsRawOutput;
+    private TextView statsStatus;
+
+    private String targetHost = "192.168.31.1";
+    private String sshLine = "ssh root@192.168.31.1";
+    private boolean isJailbroken = false;
+    private boolean isVerified = false;
     private Rig.Sink sink;
     private final boolean[] busy = new boolean[1];
 
@@ -90,6 +175,10 @@ public class Entry extends AppCompatActivity {
     }
 
     private Drawable svg(String name, String color) {
+        return svg(name, color, 24);
+    }
+
+    private Drawable svg(String name, String color, int sizeDp) {
         try {
             InputStream in = getAssets().open("icons/" + name + ".svg");
             ByteArrayOutputStream buf = new ByteArrayOutputStream();
@@ -101,13 +190,45 @@ public class Entry extends AppCompatActivity {
             in.close();
             String text = new String(buf.toByteArray(), StandardCharsets.UTF_8).replace("currentColor", color);
             SVG parsed = SVG.getFromString(text);
-            parsed.setDocumentWidth(dp(24));
-            parsed.setDocumentHeight(dp(24));
-            return new PictureDrawable(parsed.renderToPicture());
+            int sizePx = Math.max(1, dp(sizeDp));
+            int pad = Math.max(1, dp(2));
+            int inner = Math.max(1, sizePx - pad * 2);
+            parsed.setDocumentWidth(inner);
+            parsed.setDocumentHeight(inner);
+            Bitmap bmp = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888);
+            Canvas canvas = new Canvas(bmp);
+            canvas.translate(pad, pad);
+            parsed.renderToCanvas(canvas);
+            BitmapDrawable bd = new BitmapDrawable(getResources(), bmp);
+            bd.setBounds(0, 0, sizePx, sizePx);
+            return bd;
         } catch (Exception e) {
-            logLine("[ui] svg " + name + " failed :: " + e);
             return new ColorDrawable(Color.TRANSPARENT);
         }
+    }
+
+    private Drawable hamburgerIcon(int color) {
+        int size = dp(24);
+        Bitmap bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
+        Canvas c = new Canvas(bmp);
+        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        p.setColor(color);
+        p.setStrokeWidth(dp(2));
+        p.setStrokeCap(Paint.Cap.ROUND);
+        float x1 = dp(4);
+        float x2 = size - dp(4);
+        c.drawLine(x1, dp(7), x2, dp(7), p);
+        c.drawLine(x1, dp(12), x2, dp(12), p);
+        c.drawLine(x1, dp(17), x2, dp(17), p);
+        return new BitmapDrawable(getResources(), bmp);
+    }
+
+    private Drawable pillBg(int fillColor, int strokeColor, int radiusDp) {
+        GradientDrawable gd = new GradientDrawable();
+        gd.setColor(fillColor);
+        gd.setCornerRadius(dp(radiusDp));
+        gd.setStroke(dp(1), strokeColor);
+        return gd;
     }
 
     private TextView label(String text, int size, int color) {
@@ -124,80 +245,243 @@ public class Entry extends AppCompatActivity {
         MaterialCardView cv = new MaterialCardView(this);
         cv.setRadius(dp(18));
         cv.setStrokeWidth(dp(1));
-        cv.setStrokeColor(ColorStateList.valueOf(Color.parseColor("#49454F")));
-        cv.setCardBackgroundColor(Color.parseColor("#1D1B20"));
+        cv.setStrokeColor(ColorStateList.valueOf(COL_STROKE));
+        cv.setCardBackgroundColor(COL_SURFACE);
         cv.setCardElevation(0f);
         return cv;
+    }
+
+    private void smoothScrollToBottom(ScrollView sv, boolean isLog) {
+        if (sv == null || sv.getChildCount() == 0) {
+            return;
+        }
+        sv.post(() -> {
+            View child = sv.getChildAt(0);
+            int targetY = Math.max(0, child.getHeight() - sv.getHeight() + sv.getPaddingBottom());
+            int currentY = sv.getScrollY();
+            if (targetY <= currentY) {
+                return;
+            }
+            ObjectAnimator prev = isLog ? logScrollAnim : sshScrollAnim;
+            if (prev != null && prev.isRunning()) {
+                prev.cancel();
+            }
+            int distance = targetY - currentY;
+            int duration = Math.min(340, Math.max(160, distance / 2));
+            ObjectAnimator anim = ObjectAnimator.ofInt(sv, "scrollY", currentY, targetY);
+            anim.setDuration(duration);
+            anim.setInterpolator(new DecelerateInterpolator(2.0f));
+            anim.start();
+            if (isLog) {
+                logScrollAnim = anim;
+            } else {
+                sshScrollAnim = anim;
+            }
+        });
+    }
+
+    private boolean isNearBottom(ScrollView sv) {
+        if (sv == null || sv.getChildCount() == 0) {
+            return true;
+        }
+        View child = sv.getChildAt(0);
+        int diff = (child.getHeight() - sv.getHeight()) - sv.getScrollY();
+        return diff < dp(64);
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    private void makeInnerScrollable(ScrollView sv) {
+        sv.setOnTouchListener((v, event) -> {
+            int action = event.getActionMasked();
+            if (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_MOVE) {
+                v.getParent().requestDisallowInterceptTouchEvent(true);
+            } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                v.getParent().requestDisallowInterceptTouchEvent(false);
+            }
+            return false;
+        });
     }
 
     private void logLine(String text) {
         runOnUiThread(() -> {
             if (log == null) {
                 return;
-            } else {
-                String stamp = new SimpleDateFormat("HH:mm:ss", Locale.ROOT).format(new Date());
-                log.append(stamp + " " + text + "\n");
-                logScroll.post(() -> logScroll.fullScroll(View.FOCUS_DOWN));
+            }
+            boolean shouldScroll = isNearBottom(logScroll);
+            String stamp = new SimpleDateFormat("HH:mm:ss", Locale.ROOT).format(new Date());
+            log.append(stamp + " " + text + "\n");
+            if (shouldScroll) {
+                smoothScrollToBottom(logScroll, true);
             }
         });
     }
 
+    private String hostFromUrl(String raw) {
+        if (raw == null || raw.trim().isEmpty()) {
+            return "192.168.31.1";
+        }
+        String s = raw.trim();
+        if (!s.startsWith("http://") && !s.startsWith("https://")) {
+            s = "https://" + s;
+        }
+        try {
+            String h = new URI(s).getHost();
+            return (h != null && !h.isEmpty()) ? h : "192.168.31.1";
+        } catch (Exception e) {
+            return "192.168.31.1";
+        }
+    }
+
+    private void updateStatusUi(String state, String detail, int badgeColor) {
+        runOnUiThread(() -> {
+            if (statusBadge != null) {
+                statusBadge.setText(state);
+                statusBadge.setTextColor(badgeColor);
+                statusBadge.setBackground(pillBg(Color.argb(38, Color.red(badgeColor), Color.green(badgeColor), Color.blue(badgeColor)), badgeColor, 99));
+            }
+            if (statusDetail != null) {
+                statusDetail.setText(detail);
+            }
+            if (drawerStatusBadge != null) {
+                drawerStatusBadge.setText(state);
+                drawerStatusBadge.setTextColor(badgeColor);
+                drawerStatusBadge.setBackground(pillBg(Color.argb(38, Color.red(badgeColor), Color.green(badgeColor), Color.blue(badgeColor)), badgeColor, 99));
+            }
+            if (drawerHostText != null) {
+                drawerHostText.setText(targetHost);
+            }
+            if (sshHostLabel != null) {
+                sshHostLabel.setText("root@" + targetHost + ":22");
+            }
+            if (sshText != null) {
+                sshLine = "ssh root@" + targetHost;
+                sshText.setText(sshLine);
+            }
+            if (successCard != null) {
+                successCard.setVisibility((isJailbroken || isVerified) ? View.VISIBLE : View.GONE);
+            }
+        });
+    }
+
+    private void verifyJailbreak(boolean quiet) {
+        String urlInput = urlField != null ? urlField.getText().toString().trim() : "";
+        if (!urlInput.isEmpty()) {
+            targetHost = hostFromUrl(urlInput);
+        }
+        final String host = targetHost;
+        if (!quiet) {
+            logLine("[chk] verifying SSH on " + host + ":22 ...");
+            updateStatusUi("VERIFYING...", "Probing " + host + ":22", COL_AMBER);
+        }
+        new Thread(() -> {
+            boolean open = Rig.portOpen(host, 22);
+            if (!open) {
+                isVerified = false;
+                if (isJailbroken) {
+                    updateStatusUi("SAVED • OFFLINE", "Port 22 closed on " + host + " — tap Verify or re-run jailbreak", COL_AMBER);
+                } else {
+                    updateStatusUi("NOT JAILBROKEN", "No SSH listener on " + host + ":22", COL_MUTED);
+                }
+                if (!quiet) {
+                    logLine("[chk] port 22 closed on " + host);
+                }
+                return;
+            }
+            try {
+                String uid = Lamp.ssh(host, "id -u").trim();
+                if ("0".equals(uid)) {
+                    isJailbroken = true;
+                    isVerified = true;
+                    long now = System.currentTimeMillis();
+                    prefs.edit()
+                            .putBoolean(KEY_JAILBROKEN, true)
+                            .putString(KEY_HOST, host)
+                            .putLong(KEY_VERIFIED, now)
+                            .apply();
+                    String stamp = new SimpleDateFormat("HH:mm", Locale.ROOT).format(new Date(now));
+                    updateStatusUi("JAILBROKEN • VERIFIED", "Root SSH confirmed on " + host + " at " + stamp, COL_GREEN);
+                    logLine("[chk] root SSH verified on " + host + " (uid=0)");
+                } else {
+                    isVerified = false;
+                    updateStatusUi("SSH OPEN • UNVERIFIED", "Unexpected id output on " + host + ": " + uid, COL_AMBER);
+                    logLine("[chk] unexpected uid on " + host + " :: " + uid);
+                }
+            } catch (Exception e) {
+                isVerified = false;
+                updateStatusUi("SSH UNVERIFIED", "Port 22 open, handshake failed: " + e.getMessage(), COL_AMBER);
+                logLine("[chk] SSH check failed :: " + e.getMessage());
+            }
+        }).start();
+    }
+
     private void setLed(int color) {
         final String h = targetHost;
-        new Thread(() -> Lamp.apply(h, color, this::logLine)).start();
+        runOnUiThread(() -> {
+            if (ledPreviewDot != null) {
+                GradientDrawable gd = new GradientDrawable();
+                gd.setShape(GradientDrawable.OVAL);
+                gd.setColor(color);
+                gd.setStroke(dp(2), COL_STROKE);
+                ledPreviewDot.setBackground(gd);
+            }
+            if (ledStatusText != null) {
+                if (color == Color.BLACK) {
+                    ledStatusText.setText("Sending OFF...");
+                } else {
+                    ledStatusText.setText(String.format(Locale.ROOT, "Sending #%06X...", color & 0xffffff));
+                }
+            }
+        });
+        new Thread(() -> {
+            Lamp.apply(h, color, this::logLine);
+            runOnUiThread(() -> {
+                if (ledStatusText != null) {
+                    if (color == Color.BLACK) {
+                        ledStatusText.setText("LED is OFF");
+                    } else {
+                        ledStatusText.setText(String.format(Locale.ROOT, "Applied #%06X", color & 0xffffff));
+                    }
+                }
+            });
+        }).start();
     }
 
     private void captureShot(View view) {
         if (view.getWidth() <= 0 || view.getHeight() <= 0) {
             logLine("[ui] screenshot has no size yet");
             return;
-        } else if (Build.VERSION.SDK_INT >= 29) {
-            try {
-                Bitmap bmp = Bitmap.createBitmap(view.getWidth(), view.getHeight(), Bitmap.Config.ARGB_8888);
-                Canvas canvas = new Canvas(bmp);
-                view.draw(canvas);
-                String name = "jidu-" + new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.ROOT).format(new Date()) + ".png";
+        }
+        try {
+            Bitmap bmp = Bitmap.createBitmap(view.getWidth(), view.getHeight(), Bitmap.Config.ARGB_8888);
+            Canvas canvas = new Canvas(bmp);
+            view.draw(canvas);
+            String name = "jidu-" + new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.ROOT).format(new Date()) + ".png";
+            if (Build.VERSION.SDK_INT >= 29) {
                 ContentValues vals = new ContentValues();
                 vals.put(MediaStore.Images.Media.DISPLAY_NAME, name);
                 vals.put(MediaStore.Images.Media.MIME_TYPE, "image/png");
                 vals.put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/airfiber-jbr3ak");
                 Uri uri = getContentResolver().insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, vals);
-                if (uri == null) {
-                    logLine("[ui] screenshot insert failed");
-                } else {
+                if (uri != null) {
                     OutputStream os = getContentResolver().openOutputStream(uri);
-                    if (os == null) {
-                        logLine("[ui] screenshot stream failed");
-                    } else {
+                    if (os != null) {
                         bmp.compress(Bitmap.CompressFormat.PNG, 100, os);
                         os.close();
                         logLine("[ui] screenshot saved Pictures/airfiber-jbr3ak/" + name);
                     }
                 }
-            } catch (Exception e) {
-                logLine("[ui] screenshot error :: " + e);
-            }
-        } else if (Build.VERSION.SDK_INT >= 26) {
-            try {
-                Bitmap bmp = Bitmap.createBitmap(view.getWidth(), view.getHeight(), Bitmap.Config.ARGB_8888);
-                Canvas canvas = new Canvas(bmp);
-                view.draw(canvas);
-                String name = "jidu-" + new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.ROOT).format(new Date()) + ".png";
+            } else {
                 File dir = getExternalFilesDir(Environment.DIRECTORY_PICTURES);
-                if (dir == null) {
-                    logLine("[ui] screenshot dir unavailable");
-                } else {
+                if (dir != null) {
                     File out = new File(dir, name);
                     OutputStream os = new FileOutputStream(out);
                     bmp.compress(Bitmap.CompressFormat.PNG, 100, os);
                     os.close();
                     logLine("[ui] screenshot saved " + out.getAbsolutePath());
                 }
-            } catch (Exception e) {
-                logLine("[ui] screenshot error :: " + e);
             }
-        } else {
-            logLine("[ui] screenshot unsupported");
+        } catch (Exception e) {
+            logLine("[ui] screenshot error :: " + e);
         }
     }
 
@@ -205,7 +489,7 @@ public class Entry extends AppCompatActivity {
     public boolean onCreateOptionsMenu(Menu menu) {
         getMenuInflater().inflate(R.menu.bar, menu);
         MenuItem shot = menu.findItem(R.id.shot);
-        shot.setIcon(svg("camera", "#E6E0E9"));
+        shot.setIcon(svg("camera", "#ECE8F2", 22));
         return true;
     }
 
@@ -217,9 +501,8 @@ public class Entry extends AppCompatActivity {
         } else if (item.getItemId() == R.id.updates) {
             checkForUpdates();
             return true;
-        } else {
-            return super.onOptionsItemSelected(item);
         }
+        return super.onOptionsItemSelected(item);
     }
 
     private void checkForUpdates() {
@@ -234,7 +517,7 @@ public class Entry extends AppCompatActivity {
                 con.setReadTimeout(15000);
                 int code = con.getResponseCode();
                 if (code != 200) {
-                    new Handler(Looper.getMainLooper()).post(() -> logLine("[upd] " + String.format(Locale.ROOT, getString(R.string.update_failed), "http " + code)));
+                    logLine("[upd] " + String.format(Locale.ROOT, getString(R.string.update_failed), "http " + code));
                     return;
                 }
                 ByteArrayOutputStream buf = new ByteArrayOutputStream();
@@ -253,39 +536,34 @@ public class Entry extends AppCompatActivity {
                 String foundUrl = "";
                 JSONArray assets = release.optJSONArray("assets");
                 if (assets != null) {
-                    for (int i = 0; i < assets.length(); i = i + 1) {
+                    for (int i = 0; i < assets.length(); i++) {
                         JSONObject a = assets.optJSONObject(i);
-                        if (a == null) {
-                            continue;
-                        }
-                        String name = a.optString("name", "");
-                        if (name.endsWith(".apk")) {
+                        if (a != null && a.optString("name", "").endsWith(".apk")) {
                             foundUrl = a.optString("browser_download_url", "");
                             break;
                         }
                     }
                 }
-                final String url = foundUrl;
-                if (url.isEmpty()) {
-                    new Handler(Looper.getMainLooper()).post(() -> logLine("[upd] " + getString(R.string.update_failed, "no apk asset")));
+                if (foundUrl.isEmpty()) {
+                    logLine("[upd] " + getString(R.string.update_failed, "no apk asset"));
                     return;
                 }
                 if (version.equals(current)) {
-                    new Handler(Looper.getMainLooper()).post(() -> logLine("[upd] " + getString(R.string.update_up_to_date)));
+                    logLine("[upd] " + getString(R.string.update_up_to_date));
                 } else {
-                    new Handler(Looper.getMainLooper()).post(() -> logLine("[upd] " + String.format(Locale.ROOT, getString(R.string.update_found), version)));
-                    downloadUpdate(url, version);
+                    logLine("[upd] " + String.format(Locale.ROOT, getString(R.string.update_found), version));
+                    downloadUpdate(foundUrl);
                 }
             } catch (Exception e) {
-                new Handler(Looper.getMainLooper()).post(() -> logLine("[upd] " + String.format(Locale.ROOT, getString(R.string.update_failed), e)));
+                logLine("[upd] " + String.format(Locale.ROOT, getString(R.string.update_failed), e));
             }
         }).start();
     }
 
-    private void downloadUpdate(String url, String version) {
+    private void downloadUpdate(String url) {
         new Thread(() -> {
             try {
-                new Handler(Looper.getMainLooper()).post(() -> logLine("[upd] " + getString(R.string.update_downloading)));
+                logLine("[upd] " + getString(R.string.update_downloading));
                 HttpURLConnection con = (HttpURLConnection) new URL(url).openConnection();
                 con.setRequestMethod("GET");
                 con.setConnectTimeout(15000);
@@ -293,11 +571,11 @@ public class Entry extends AppCompatActivity {
                 con.connect();
                 int code = con.getResponseCode();
                 if (code != 200) {
-                    new Handler(Looper.getMainLooper()).post(() -> logLine("[upd] " + String.format(Locale.ROOT, getString(R.string.update_failed), "download http " + code)));
+                    logLine("[upd] " + String.format(Locale.ROOT, getString(R.string.update_failed), "download http " + code));
                     return;
                 }
                 File apk = new File(getCacheDir(), "airfiber-jbr3ak-update.apk");
-                OutputStream os = new java.io.FileOutputStream(apk);
+                OutputStream os = new FileOutputStream(apk);
                 InputStream in = con.getInputStream();
                 byte[] chunk = new byte[8192];
                 int n;
@@ -309,21 +587,17 @@ public class Entry extends AppCompatActivity {
                 con.disconnect();
                 new Handler(Looper.getMainLooper()).post(() -> {
                     logLine("[upd] " + getString(R.string.update_done));
-                    promptInstall(apk);
+                    new AlertDialog.Builder(this)
+                            .setTitle(getString(R.string.update_install_title))
+                            .setMessage(getString(R.string.update_install_msg))
+                            .setPositiveButton(getString(R.string.update_install_now), (d, w) -> installApk(apk))
+                            .setNegativeButton(getString(R.string.update_install_later), null)
+                            .show();
                 });
             } catch (Exception e) {
-                new Handler(Looper.getMainLooper()).post(() -> logLine("[upd] " + String.format(Locale.ROOT, getString(R.string.update_failed), e)));
+                logLine("[upd] " + String.format(Locale.ROOT, getString(R.string.update_failed), e));
             }
         }).start();
-    }
-
-    private void promptInstall(File apk) {
-        new AlertDialog.Builder(this)
-                .setTitle(getString(R.string.update_install_title))
-                .setMessage(getString(R.string.update_install_msg))
-                .setPositiveButton(getString(R.string.update_install_now), (d, w) -> installApk(apk))
-                .setNegativeButton(getString(R.string.update_install_later), null)
-                .show();
     }
 
     private void installApk(File apk) {
@@ -331,8 +605,7 @@ public class Entry extends AppCompatActivity {
             Uri uri = FileProvider.getUriForFile(this, "com.mineogo.jidutool.fileprovider", apk);
             Intent intent = new Intent(Intent.ACTION_VIEW);
             intent.setDataAndType(uri, "application/vnd.android.package-archive");
-            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-            intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP);
+            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_CLEAR_TOP);
             startActivity(intent);
         } catch (Exception e) {
             logLine("[upd] " + String.format(Locale.ROOT, getString(R.string.update_failed), e));
@@ -352,56 +625,273 @@ public class Entry extends AppCompatActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
-        getWindow().setStatusBarColor(Color.parseColor("#141218"));
-        getWindow().setNavigationBarColor(Color.parseColor("#141218"));
+        getWindow().setStatusBarColor(COL_BG);
+        getWindow().setNavigationBarColor(COL_BG);
 
+        prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
+        isJailbroken = prefs.getBoolean(KEY_JAILBROKEN, false);
+        targetHost = prefs.getString(KEY_HOST, "192.168.31.1");
+        sshLine = "ssh root@" + targetHost;
         sink = this::logLine;
 
-        int surface = Color.parseColor("#141218");
-        int onSurface = Color.parseColor("#E6E0E9");
-        int onSurfaceVariant = Color.parseColor("#CAC4D0");
-        int primary = Color.parseColor("#FFB4AB");
-        int outline = Color.parseColor("#938F99");
+        drawer = new DrawerLayout(this);
+        drawer.setBackgroundColor(COL_BG);
+        shellView = drawer;
 
         LinearLayout shell = new LinearLayout(this);
         shell.setOrientation(LinearLayout.VERTICAL);
-        shell.setBackgroundColor(surface);
-        shellView = shell;
+        shell.setBackgroundColor(COL_BG);
 
-        MaterialToolbar bar = new MaterialToolbar(this);
-        bar.setBackgroundColor(surface);
-        bar.setTitle(R.string.app_name);
-        bar.setTitleTextColor(onSurface);
-        bar.setNavigationIcon(svg("zap", "#FFB4AB"));
-        bar.setNavigationContentDescription(R.string.app_name);
-        shell.addView(bar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        toolbar = new MaterialToolbar(this);
+        toolbar.setBackgroundColor(COL_BG);
+        toolbar.setTitle(R.string.app_name);
+        toolbar.setTitleTextColor(COL_TEXT);
+        toolbar.setNavigationIcon(hamburgerIcon(COL_TEXT));
+        toolbar.setNavigationContentDescription("Open menu");
+        toolbar.setNavigationOnClickListener(v -> drawer.openDrawer(GravityCompat.START));
+        setSupportActionBar(toolbar);
+        shell.addView(toolbar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
+        contentFrame = new FrameLayout(this);
+        shell.addView(contentFrame, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        shell.setOnApplyWindowInsetsListener((v, insets) -> {
+            v.setPadding(insets.getSystemWindowInsetLeft(), insets.getSystemWindowInsetTop(),
+                    insets.getSystemWindowInsetRight(), insets.getSystemWindowInsetBottom());
+            return insets;
+        });
+
+        drawer.addView(shell, new DrawerLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        View drawerMenu = buildDrawerMenu();
+        DrawerLayout.LayoutParams dpParams = new DrawerLayout.LayoutParams(dp(280), ViewGroup.LayoutParams.MATCH_PARENT);
+        dpParams.gravity = GravityCompat.START;
+        drawer.addView(drawerMenu, dpParams);
+
+        tabViews[TAB_MAIN] = buildMainTab();
+        tabViews[TAB_LED] = buildLedTab();
+        tabViews[TAB_SSH] = buildSshTab();
+        tabViews[TAB_FILES] = buildFilesTab();
+        tabViews[TAB_STATS] = buildStatsTab();
+
+        for (View tv : tabViews) {
+            contentFrame.addView(tv, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            tv.setVisibility(View.GONE);
+        }
+
+        switchTab(TAB_MAIN);
+        setContentView(drawer);
+
+        if (isJailbroken) {
+            updateStatusUi("SAVED • VERIFYING...", "Checking SSH on " + targetHost + ":22", COL_AMBER);
+            logLine("[boot] remembered jailbreak on " + targetHost + ", verifying...");
+            verifyJailbreak(false);
+        } else {
+            updateStatusUi("NOT JAILBROKEN", "Ready to run on " + targetHost, COL_MUTED);
+            logLine("[boot] ready — enter URL and password, then tap start jb");
+        }
+    }
+
+    private View buildDrawerMenu() {
+        LinearLayout menu = new LinearLayout(this);
+        menu.setOrientation(LinearLayout.VERTICAL);
+        menu.setBackgroundColor(Color.parseColor("#16141C"));
+        menu.setPadding(dp(14), dp(28), dp(14), dp(18));
+
+        LinearLayout header = new LinearLayout(this);
+        header.setOrientation(LinearLayout.VERTICAL);
+        header.setPadding(dp(12), dp(8), dp(12), dp(18));
+
+        LinearLayout titleRow = new LinearLayout(this);
+        titleRow.setOrientation(LinearLayout.HORIZONTAL);
+        titleRow.setGravity(Gravity.CENTER_VERTICAL);
+        ImageView logo = new ImageView(this);
+        logo.setImageDrawable(svg("zap", "#FF8A80", 24));
+        logo.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        titleRow.addView(logo, new LinearLayout.LayoutParams(dp(26), dp(26)));
+        TextView appTitle = new TextView(this);
+        appTitle.setText(R.string.app_name);
+        appTitle.setTextSize(19);
+        appTitle.setTextColor(COL_TEXT);
+        appTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        appTitle.setPadding(dp(10), 0, 0, 0);
+        titleRow.addView(appTitle);
+        header.addView(titleRow);
+
+        drawerHostText = new TextView(this);
+        drawerHostText.setText(targetHost);
+        drawerHostText.setTextSize(12);
+        drawerHostText.setTextColor(COL_MUTED);
+        drawerHostText.setTypeface(Typeface.MONOSPACE);
+        drawerHostText.setPadding(0, dp(8), 0, dp(8));
+        header.addView(drawerHostText);
+
+        drawerStatusBadge = new TextView(this);
+        drawerStatusBadge.setText("NOT JAILBROKEN");
+        drawerStatusBadge.setTextSize(10);
+        drawerStatusBadge.setTypeface(Typeface.DEFAULT_BOLD);
+        drawerStatusBadge.setLetterSpacing(0.06f);
+        drawerStatusBadge.setPadding(dp(10), dp(4), dp(10), dp(4));
+        drawerStatusBadge.setBackground(pillBg(COL_SURFACE_ALT, COL_STROKE, 99));
+        LinearLayout.LayoutParams bParams = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        header.addView(drawerStatusBadge, bParams);
+
+        menu.addView(header);
+
+        View divider = new View(this);
+        divider.setBackgroundColor(COL_STROKE);
+        LinearLayout.LayoutParams divP = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1));
+        divP.setMargins(dp(8), 0, dp(8), dp(12));
+        menu.addView(divider, divP);
+
+        String[] titles = {"Jailbreak", "LED Control", "SSH Terminal", "File Manager", "System Stats"};
+        String[] icons = {"zap", "lightbulb", "terminal", "package", "cpu"};
+        for (int i = 0; i < 5; i++) {
+            final int idx = i;
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(dp(14), dp(13), dp(14), dp(13));
+            row.setClickable(true);
+            row.setFocusable(true);
+
+            ImageView iv = new ImageView(this);
+            iv.setImageDrawable(svg(icons[i], "#ECE8F2", 20));
+            iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            row.addView(iv, new LinearLayout.LayoutParams(dp(22), dp(22)));
+
+            TextView tv = new TextView(this);
+            tv.setText(titles[i]);
+            tv.setTextSize(15);
+            tv.setTextColor(COL_TEXT);
+            tv.setPadding(dp(14), 0, 0, 0);
+            row.addView(tv);
+
+            row.setOnClickListener(v -> {
+                switchTab(idx);
+                drawer.closeDrawer(GravityCompat.START);
+            });
+            LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            rp.setMargins(0, dp(2), 0, dp(2));
+            menu.addView(row, rp);
+            navItems[i] = row;
+        }
+
+        View spacer = new View(this);
+        menu.addView(spacer, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        TextView ver = new TextView(this);
+        ver.setText("v" + installedVersion() + "  •  JIDU 6j01 / 6j11");
+        ver.setTextSize(11);
+        ver.setTextColor(COL_MUTED);
+        ver.setPadding(dp(12), dp(8), dp(12), dp(4));
+        menu.addView(ver);
+
+        return menu;
+    }
+
+    private void switchTab(int tab) {
+        currentTab = tab;
+        String[] barTitles = {
+                getString(R.string.app_name),
+                "LED Control",
+                "SSH Terminal",
+                "File Manager",
+                "System Stats"
+        };
+        if (toolbar != null) {
+            toolbar.setTitle(barTitles[tab]);
+        }
+        for (int i = 0; i < 5; i++) {
+            if (tabViews[i] != null) {
+                if (i == tab) {
+                    tabViews[i].setVisibility(View.VISIBLE);
+                    tabViews[i].setAlpha(0f);
+                    tabViews[i].animate().alpha(1f).setDuration(180).start();
+                } else {
+                    tabViews[i].setVisibility(View.GONE);
+                }
+            }
+            if (navItems[i] != null) {
+                if (i == tab) {
+                    navItems[i].setBackground(pillBg(Color.parseColor("#2B2328"), Color.parseColor("#6E3936"), 14));
+                } else {
+                    navItems[i].setBackgroundColor(Color.TRANSPARENT);
+                }
+            }
+        }
+        if (tab == TAB_FILES && fmList != null && fmList.getChildCount() == 0 && (isJailbroken || isVerified)) {
+            loadDirectory(currentPath);
+        } else if (tab == TAB_STATS && statsKernelVal != null && "—".equals(statsKernelVal.getText().toString()) && (isJailbroken || isVerified)) {
+            refreshStats();
+        }
+    }
+
+    private View buildMainTab() {
         ScrollView outer = new ScrollView(this);
         outer.setFillViewport(true);
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(dp(18), dp(12), dp(18), dp(28));
-        outer.setOnApplyWindowInsetsListener((v, insets) -> {
-            root.setPadding(dp(18) + insets.getSystemWindowInsetLeft(),
-                    dp(12) + insets.getSystemWindowInsetTop(),
-                    dp(18) + insets.getSystemWindowInsetRight(),
-                    dp(28) + insets.getSystemWindowInsetBottom());
-            return insets;
-        });
+        root.setPadding(dp(16), dp(8), dp(16), dp(24));
         outer.addView(root);
-        shell.addView(outer, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
+        // Status card
+        MaterialCardView statusCard = card();
+        LinearLayout stInner = new LinearLayout(this);
+        stInner.setOrientation(LinearLayout.VERTICAL);
+        stInner.setPadding(dp(14), dp(12), dp(14), dp(12));
+        LinearLayout stTop = new LinearLayout(this);
+        stTop.setOrientation(LinearLayout.HORIZONTAL);
+        stTop.setGravity(Gravity.CENTER_VERTICAL);
+
+        statusBadge = new TextView(this);
+        statusBadge.setText("NOT JAILBROKEN");
+        statusBadge.setTextSize(11);
+        statusBadge.setTypeface(Typeface.DEFAULT_BOLD);
+        statusBadge.setLetterSpacing(0.06f);
+        statusBadge.setPadding(dp(10), dp(4), dp(10), dp(4));
+        statusBadge.setTextColor(COL_MUTED);
+        statusBadge.setBackground(pillBg(COL_SURFACE_ALT, COL_STROKE, 99));
+        stTop.addView(statusBadge);
+
+        View sp = new View(this);
+        stTop.addView(sp, new LinearLayout.LayoutParams(0, 1, 1f));
+
+        verifyButton = new MaterialButton(this);
+        verifyButton.setText("Verify");
+        verifyButton.setAllCaps(false);
+        verifyButton.setTextSize(12);
+        verifyButton.setIcon(svg("shield-check", "#ECE8F2", 16));
+        verifyButton.setIconTint(null);
+        verifyButton.setIconSize(dp(16));
+        verifyButton.setCornerRadius(dp(12));
+        verifyButton.setBackgroundTintList(ColorStateList.valueOf(COL_SURFACE_ALT));
+        verifyButton.setTextColor(COL_TEXT);
+        verifyButton.setOnClickListener(v -> verifyJailbreak(false));
+        stTop.addView(verifyButton, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(38)));
+        stInner.addView(stTop);
+
+        statusDetail = new TextView(this);
+        statusDetail.setText("Ready to check or unlock router");
+        statusDetail.setTextSize(12);
+        statusDetail.setTextColor(COL_MUTED);
+        statusDetail.setPadding(0, dp(8), 0, 0);
+        stInner.addView(statusDetail);
+        statusCard.addView(stInner);
+        root.addView(statusCard);
+
+        // Target URL
         TextInputLayout urlBox = new TextInputLayout(this);
         urlBox.setBoxBackgroundMode(TextInputLayout.BOX_BACKGROUND_OUTLINE);
         urlBox.setHint("Admin panel URL");
-        urlBox.setStartIconDrawable(svg("wifi", "#CAC4D0"));
-        urlBox.setStartIconContentDescription("Router address");
+        urlBox.setStartIconDrawable(svg("wifi", "#A59EB3", 20));
+        urlBox.setStartIconTintList(null);
         urlField = new TextInputEditText(this);
         urlField.setHint("https://192.168.31.1");
-        urlField.setText(getString(R.string.default_url));
+        urlField.setText(prefs.getString(KEY_URL, getString(R.string.default_url)));
         urlField.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
-        urlField.setTextColor(onSurface);
-        urlField.setHintTextColor(onSurfaceVariant);
+        urlField.setTextColor(COL_TEXT);
+        urlField.setHintTextColor(COL_MUTED);
         urlField.setTextSize(14);
         urlField.setTypeface(Typeface.MONOSPACE);
         urlBox.addView(urlField);
@@ -409,39 +899,40 @@ public class Entry extends AppCompatActivity {
         ub.setMargins(0, dp(12), 0, 0);
         root.addView(urlBox, ub);
 
+        // Password
         TextInputLayout passBox = new TextInputLayout(this);
         passBox.setBoxBackgroundMode(TextInputLayout.BOX_BACKGROUND_OUTLINE);
         passBox.setHint("Admin password");
         passBox.setEndIconMode(TextInputLayout.END_ICON_PASSWORD_TOGGLE);
-        passBox.setStartIconDrawable(svg("key-round", "#CAC4D0"));
-        passBox.setStartIconContentDescription("Admin password");
+        passBox.setStartIconDrawable(svg("key-round", "#A59EB3", 20));
+        passBox.setStartIconTintList(null);
         passField = new TextInputEditText(this);
         passField.setHint("password");
         passField.setText(getString(R.string.default_password));
         passField.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        passField.setTextColor(onSurface);
-        passField.setHintTextColor(onSurfaceVariant);
+        passField.setTextColor(COL_TEXT);
+        passField.setHintTextColor(COL_MUTED);
         passField.setTextSize(14);
         passField.setTypeface(Typeface.MONOSPACE);
         passBox.addView(passField);
         LinearLayout.LayoutParams pb = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        pb.setMargins(0, dp(12), 0, 0);
+        pb.setMargins(0, dp(10), 0, 0);
         root.addView(passBox, pb);
 
+        // Start button
         startButton = new MaterialButton(this);
         startButton.setText(R.string.start_label);
         startButton.setAllCaps(false);
         startButton.setTextSize(16);
-        startButton.setIcon(svg("zap", "#FFFFFF"));
+        startButton.setIcon(svg("zap", "#FFFFFF", 22));
         startButton.setIconTint(null);
-        startButton.setIconSize(dp(24));
+        startButton.setIconSize(dp(22));
         startButton.setIconGravity(MaterialButton.ICON_GRAVITY_TEXT_START);
-        startButton.setBackgroundTintList(ColorStateList.valueOf(Color.parseColor("#B3261E")));
-        startButton.setTextColor(Color.parseColor("#FFF3EC"));
-        startButton.setCornerRadius(dp(18));
-        startButton.setPadding(dp(16), dp(12), dp(16), dp(12));
-        LinearLayout.LayoutParams sb = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(60));
-        sb.setMargins(0, dp(18), 0, 0);
+        startButton.setBackgroundTintList(ColorStateList.valueOf(COL_RED));
+        startButton.setTextColor(Color.parseColor("#FFF5F3"));
+        startButton.setCornerRadius(dp(16));
+        LinearLayout.LayoutParams sb = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(56));
+        sb.setMargins(0, dp(14), 0, 0);
         root.addView(startButton, sb);
         startButton.setOnClickListener(v -> beginJob());
 
@@ -452,104 +943,155 @@ public class Entry extends AppCompatActivity {
         pr.setMargins(0, dp(8), 0, 0);
         root.addView(progress, pr);
 
+        // Fixed-height Console Card
         MaterialCardView consoleCard = card();
         LinearLayout consoleInner = new LinearLayout(this);
         consoleInner.setOrientation(LinearLayout.VERTICAL);
-        consoleInner.setPadding(dp(14), dp(12), dp(14), dp(14));
+        consoleInner.setPadding(dp(14), dp(10), dp(14), dp(14));
         LinearLayout consoleTitle = new LinearLayout(this);
         consoleTitle.setOrientation(LinearLayout.HORIZONTAL);
         consoleTitle.setGravity(Gravity.CENTER_VERTICAL);
-        android.widget.ImageView ti = new android.widget.ImageView(this);
-        ti.setImageDrawable(svg("terminal", "#A2D6AB"));
-        TextView consoleLabel = label("CONSOLE", 12, primary);
+        ImageView ti = new ImageView(this);
+        ti.setImageDrawable(svg("terminal", "#7CE38B", 18));
+        ti.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        TextView consoleLabel = label("CONSOLE", 11, COL_ACCENT);
         consoleLabel.setPadding(dp(8), 0, 0, 0);
         consoleTitle.addView(ti, new LinearLayout.LayoutParams(dp(20), dp(20)));
-        consoleTitle.addView(consoleLabel);
+        consoleTitle.addView(consoleLabel, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView clearBtn = new TextView(this);
+        clearBtn.setText("CLEAR");
+        clearBtn.setTextSize(10);
+        clearBtn.setTextColor(COL_MUTED);
+        clearBtn.setTypeface(Typeface.DEFAULT_BOLD);
+        clearBtn.setPadding(dp(8), dp(4), dp(4), dp(4));
+        clearBtn.setOnClickListener(v -> {
+            if (log != null) {
+                log.setText("");
+            }
+        });
+        consoleTitle.addView(clearBtn);
         consoleInner.addView(consoleTitle);
+
         logScroll = new ScrollView(this);
-        logScroll.setBackgroundColor(Color.parseColor("#0F0D13"));
-        logScroll.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(210)));
+        logScroll.setBackground(pillBg(COL_TERM_BG, COL_STROKE, 12));
+        logScroll.setVerticalScrollBarEnabled(true);
+        logScroll.setSmoothScrollingEnabled(true);
+        makeInnerScrollable(logScroll);
+
         log = new TextView(this);
         log.setTypeface(Typeface.MONOSPACE);
         log.setTextSize(11);
-        log.setTextColor(Color.parseColor("#A8D6B0"));
-        log.setMovementMethod(new ScrollingMovementMethod());
+        log.setTextColor(COL_TERM_FG);
+        log.setLineSpacing(dp(2), 1f);
         log.setPadding(dp(12), dp(10), dp(12), dp(10));
-        log.setText("[boot] material console ready\n[boot] defaults loaded\n");
-        logScroll.addView(log);
-        LinearLayout.LayoutParams ls = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        ls.setMargins(0, dp(10), 0, 0);
+        logScroll.addView(log, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        LinearLayout.LayoutParams ls = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(220));
+        ls.setMargins(0, dp(8), 0, 0);
         consoleInner.addView(logScroll, ls);
         consoleCard.addView(consoleInner);
         LinearLayout.LayoutParams cc = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         cc.setMargins(0, dp(14), 0, 0);
         root.addView(consoleCard, cc);
 
+        // SSH quick-copy card
         successCard = card();
         LinearLayout successInner = new LinearLayout(this);
         successInner.setOrientation(LinearLayout.HORIZONTAL);
         successInner.setGravity(Gravity.CENTER_VERTICAL);
-        successInner.setPadding(dp(14), dp(12), dp(12), dp(12));
+        successInner.setPadding(dp(14), dp(12), dp(10), dp(12));
         LinearLayout txtCol = new LinearLayout(this);
         txtCol.setOrientation(LinearLayout.VERTICAL);
         txtCol.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        txtCol.addView(label("SSH ACCESS", 11, primary));
+        txtCol.addView(label("SSH ACCESS", 11, COL_GREEN));
         sshText = new TextView(this);
         sshText.setTypeface(Typeface.MONOSPACE);
         sshText.setTextSize(13);
-        sshText.setTextColor(onSurface);
-        sshText.setText(getString(R.string.ssh_hint));
+        sshText.setTextColor(COL_TEXT);
+        sshText.setText(sshLine);
         txtCol.addView(sshText);
         successInner.addView(txtCol);
+
         MaterialButton copy = new MaterialButton(this);
-        copy.setIcon(svg("copy", "#E6E0E9"));
+        copy.setIcon(svg("copy", "#ECE8F2", 18));
         copy.setIconTint(null);
-        copy.setIconSize(dp(20));
+        copy.setIconSize(dp(18));
+        copy.setIconPadding(0);
         copy.setText("");
-        copy.setContentDescription(getString(R.string.copy_desc));
-        copy.setCornerRadius(dp(14));
-        copy.setBackgroundTintList(ColorStateList.valueOf(Color.parseColor("#1D1B20")));
+        copy.setInsetTop(0);
+        copy.setInsetBottom(0);
+        copy.setCornerRadius(dp(12));
+        copy.setBackgroundTintList(ColorStateList.valueOf(COL_SURFACE_ALT));
         copy.setOnClickListener(v -> {
             ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
             if (cm != null) {
                 cm.setPrimaryClip(ClipData.newPlainText("ssh", sshLine));
                 logLine("[ui] ssh command copied");
-            } else {
-                logLine("[ui] clipboard unavailable");
             }
         });
-        successInner.addView(copy, new LinearLayout.LayoutParams(dp(48), dp(48)));
+        successInner.addView(copy, new LinearLayout.LayoutParams(dp(44), dp(44)));
         successCard.addView(successInner);
         LinearLayout.LayoutParams sc = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        sc.setMargins(0, dp(14), 0, 0);
-        successCard.setLayoutParams(sc);
+        sc.setMargins(0, dp(12), 0, 0);
         successCard.setVisibility(View.GONE);
-        root.addView(successCard);
+        root.addView(successCard, sc);
 
-        ledCard = card();
-        LinearLayout ledInner = new LinearLayout(this);
-        ledInner.setOrientation(LinearLayout.VERTICAL);
-        ledInner.setPadding(dp(14), dp(14), dp(14), dp(18));
-        LinearLayout ledTitle = new LinearLayout(this);
-        ledTitle.setOrientation(LinearLayout.HORIZONTAL);
-        ledTitle.setGravity(Gravity.CENTER_VERTICAL);
-        android.widget.ImageView bulb = new android.widget.ImageView(this);
-        bulb.setImageDrawable(svg("lightbulb", "#FFB4AB"));
-        ledTitle.addView(bulb, new LinearLayout.LayoutParams(dp(22), dp(22)));
-        TextView ledLabel = label("LED TEST", 13, onSurface);
-        ledLabel.setPadding(dp(8), 0, 0, 0);
-        ledTitle.addView(ledLabel);
-        ledInner.addView(ledTitle);
+        return outer;
+    }
+
+    private View buildLedTab() {
+        ScrollView outer = new ScrollView(this);
+        outer.setFillViewport(true);
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setPadding(dp(16), dp(8), dp(16), dp(24));
+        outer.addView(root);
+
+        MaterialCardView ledCard = card();
+        LinearLayout inner = new LinearLayout(this);
+        inner.setOrientation(LinearLayout.VERTICAL);
+        inner.setPadding(dp(16), dp(16), dp(16), dp(20));
+
+        LinearLayout header = new LinearLayout(this);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        ImageView bulb = new ImageView(this);
+        bulb.setImageDrawable(svg("lightbulb", "#FF8A80", 22));
+        bulb.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        header.addView(bulb, new LinearLayout.LayoutParams(dp(24), dp(24)));
+        LinearLayout titleCol = new LinearLayout(this);
+        titleCol.setOrientation(LinearLayout.VERTICAL);
+        titleCol.setPadding(dp(10), 0, 0, 0);
+        titleCol.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        titleCol.addView(label("FRONT PANEL RGB LED", 13, COL_TEXT));
+        ledStatusText = new TextView(this);
+        ledStatusText.setText("Tap a preset or drag the wheel");
+        ledStatusText.setTextSize(12);
+        ledStatusText.setTextColor(COL_MUTED);
+        titleCol.addView(ledStatusText);
+        header.addView(titleCol);
+
+        ledPreviewDot = new View(this);
+        GradientDrawable initDot = new GradientDrawable();
+        initDot.setShape(GradientDrawable.OVAL);
+        initDot.setColor(Color.BLACK);
+        initDot.setStroke(dp(2), COL_STROKE);
+        ledPreviewDot.setBackground(initDot);
+        header.addView(ledPreviewDot, new LinearLayout.LayoutParams(dp(30), dp(30)));
+        inner.addView(header);
 
         String[] names = {"Red", "Green", "Blue", "Yellow", "Cyan", "Magenta", "White"};
         ChipGroup group = new ChipGroup(this);
         group.setSingleSelection(false);
         chips = new Chip[Lamp.PRESETS.length];
-        for (int i = 0; i < Lamp.PRESETS.length; i = i + 1) {
+        for (int i = 0; i < Lamp.PRESETS.length; i++) {
             final int idx = i;
             Chip chip = new Chip(this);
             chip.setText(names[i]);
             chip.setCheckable(true);
+            chip.setTextColor(COL_TEXT);
+            chip.setChipBackgroundColor(ColorStateList.valueOf(COL_SURFACE_ALT));
             ShapeDrawable dot = new ShapeDrawable(new OvalShape());
             dot.getPaint().setStyle(Paint.Style.FILL);
             dot.getPaint().setColor(Lamp.PRESETS[i]);
@@ -557,120 +1099,606 @@ public class Entry extends AppCompatActivity {
             chip.setChipIcon(dot);
             chip.setChipIconSize(dp(14));
             chip.setChipStrokeWidth(dp(1));
-            chip.setChipStrokeColor(ColorStateList.valueOf(outline));
+            chip.setChipStrokeColor(ColorStateList.valueOf(COL_STROKE));
             chip.setOnClickListener(v -> {
-                for (int j = 0; j < chips.length; j = j + 1) {
-                    if (j == idx) {
-                        chips[j].setChecked(true);
-                    } else {
-                        chips[j].setChecked(false);
-                    }
+                for (int j = 0; j < chips.length; j++) {
+                    chips[j].setChecked(j == idx);
                 }
-                logLine("[ui] preset " + (idx + 1));
                 setLed(Lamp.PRESETS[idx]);
             });
             chips[i] = chip;
             group.addView(chip);
         }
         LinearLayout.LayoutParams gp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        gp.setMargins(0, dp(10), 0, 0);
-        ledInner.addView(group, gp);
+        gp.setMargins(0, dp(14), 0, 0);
+        inner.addView(group, gp);
 
         Lamp.Wheel wheel = new Lamp.Wheel(this);
-        int wheelSize = dp(250);
+        int wheelSize = dp(260);
         LinearLayout.LayoutParams wp = new LinearLayout.LayoutParams(wheelSize, wheelSize);
         wp.gravity = Gravity.CENTER;
-        wp.setMargins(0, dp(8), 0, dp(6));
-        wheel.setLayoutParams(wp);
+        wp.setMargins(0, dp(12), 0, dp(10));
         wheel.setPick(argb -> {
-            for (int j = 0; j < chips.length; j = j + 1) {
-                if (Color.red(Lamp.PRESETS[j]) == Color.red(argb)
+            for (int j = 0; j < chips.length; j++) {
+                boolean match = Color.red(Lamp.PRESETS[j]) == Color.red(argb)
                         && Color.green(Lamp.PRESETS[j]) == Color.green(argb)
-                        && Color.blue(Lamp.PRESETS[j]) == Color.blue(argb)) {
-                    chips[j].setChecked(true);
-                } else {
-                    chips[j].setChecked(false);
-                }
+                        && Color.blue(Lamp.PRESETS[j]) == Color.blue(argb);
+                chips[j].setChecked(match);
             }
-            logLine(String.format(Locale.ROOT, "[ui] wheel #%06X", argb & 0xffffff));
             setLed(argb);
         });
-        ledInner.addView(wheel);
+        inner.addView(wheel, wp);
 
         MaterialButton off = new MaterialButton(this);
-        off.setText("OFF");
+        off.setText("Turn OFF");
         off.setAllCaps(false);
-        off.setIcon(svg("power", "#FFDAD6"));
+        off.setIcon(svg("power", "#FFDAD6", 18));
         off.setIconTint(null);
-        off.setIconSize(dp(20));
-        off.setBackgroundTintList(ColorStateList.valueOf(Color.parseColor("#93000A")));
+        off.setIconSize(dp(18));
+        off.setBackgroundTintList(ColorStateList.valueOf(Color.parseColor("#8A1C16")));
         off.setTextColor(Color.parseColor("#FFDAD6"));
-        off.setCornerRadius(dp(16));
-        off.setContentDescription(getString(R.string.off_desc));
-        LinearLayout.LayoutParams op = new LinearLayout.LayoutParams(dp(140), dp(48));
+        off.setCornerRadius(dp(14));
+        LinearLayout.LayoutParams op = new LinearLayout.LayoutParams(dp(160), dp(48));
         op.gravity = Gravity.CENTER;
-        ledInner.addView(off, op);
+        op.setMargins(0, dp(6), 0, 0);
+        inner.addView(off, op);
         off.setOnClickListener(v -> {
-            for (int j = 0; j < chips.length; j = j + 1) {
-                chips[j].setChecked(false);
+            for (Chip c : chips) {
+                c.setChecked(false);
             }
-            logLine("[ui] led off");
             setLed(Color.BLACK);
         });
-        ledCard.addView(ledInner);
-        LinearLayout.LayoutParams lc = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lc.setMargins(0, dp(14), 0, 0);
-        ledCard.setLayoutParams(lc);
-        ledCard.setVisibility(View.GONE);
+
+        ledCard.addView(inner);
         root.addView(ledCard);
 
-        setContentView(shell);
+        TextView note = new TextView(this);
+        note.setText("The front-panel RGB LED channels are binary GPIO outputs (0 or 255), so wheel colors snap to the nearest on/off mix.");
+        note.setTextSize(12);
+        note.setTextColor(COL_MUTED);
+        note.setPadding(dp(4), dp(12), dp(4), 0);
+        root.addView(note);
+
+        return outer;
+    }
+
+    private View buildSshTab() {
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setPadding(dp(16), dp(8), dp(16), dp(16));
+
+        LinearLayout topBar = new LinearLayout(this);
+        topBar.setOrientation(LinearLayout.HORIZONTAL);
+        topBar.setGravity(Gravity.CENTER_VERTICAL);
+        sshHostLabel = new TextView(this);
+        sshHostLabel.setText("root@" + targetHost + ":22");
+        sshHostLabel.setTextSize(12);
+        sshHostLabel.setTextColor(COL_GREEN);
+        sshHostLabel.setTypeface(Typeface.MONOSPACE);
+        topBar.addView(sshHostLabel, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView clear = new TextView(this);
+        clear.setText("CLEAR");
+        clear.setTextSize(11);
+        clear.setTextColor(COL_MUTED);
+        clear.setTypeface(Typeface.DEFAULT_BOLD);
+        clear.setPadding(dp(10), dp(4), dp(4), dp(4));
+        clear.setOnClickListener(v -> sshOutput.setText(""));
+        topBar.addView(clear);
+        root.addView(topBar);
+
+        // Quick command chips
+        HorizontalScrollView hsv = new HorizontalScrollView(this);
+        hsv.setHorizontalScrollBarEnabled(false);
+        LinearLayout quickRow = new LinearLayout(this);
+        quickRow.setOrientation(LinearLayout.HORIZONTAL);
+        String[] quickCmds = {"uname -a", "uptime", "free -m", "df -h", "ps", "ls /etc"};
+        for (String cmd : quickCmds) {
+            Chip ch = new Chip(this);
+            ch.setText(cmd);
+            ch.setTextSize(11);
+            ch.setTextColor(COL_TEXT);
+            ch.setChipBackgroundColor(ColorStateList.valueOf(COL_SURFACE_ALT));
+            ch.setChipStrokeWidth(dp(1));
+            ch.setChipStrokeColor(ColorStateList.valueOf(COL_STROKE));
+            ch.setOnClickListener(v -> runSshCommand(cmd));
+            LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            cp.setMargins(0, 0, dp(6), 0);
+            quickRow.addView(ch, cp);
+        }
+        hsv.addView(quickRow);
+        LinearLayout.LayoutParams qParams = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        qParams.setMargins(0, dp(6), 0, dp(8));
+        root.addView(hsv, qParams);
+
+        sshScroll = new ScrollView(this);
+        sshScroll.setBackground(pillBg(COL_TERM_BG, COL_STROKE, 14));
+        sshScroll.setSmoothScrollingEnabled(true);
+        sshOutput = new TextView(this);
+        sshOutput.setTypeface(Typeface.MONOSPACE);
+        sshOutput.setTextSize(12);
+        sshOutput.setTextColor(COL_TERM_FG);
+        sshOutput.setLineSpacing(dp(2), 1f);
+        sshOutput.setPadding(dp(12), dp(12), dp(12), dp(12));
+        sshOutput.setText("SSH shell ready. Run a command below.\n");
+        sshScroll.addView(sshOutput);
+        root.addView(sshScroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        LinearLayout inputRow = new LinearLayout(this);
+        inputRow.setOrientation(LinearLayout.HORIZONTAL);
+        inputRow.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams irp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        irp.setMargins(0, dp(10), 0, 0);
+
+        TextInputLayout cmdBox = new TextInputLayout(this);
+        cmdBox.setBoxBackgroundMode(TextInputLayout.BOX_BACKGROUND_OUTLINE);
+        cmdBox.setHint("Command");
+        sshCmdField = new TextInputEditText(this);
+        sshCmdField.setTextColor(COL_TEXT);
+        sshCmdField.setHintTextColor(COL_MUTED);
+        sshCmdField.setTextSize(13);
+        sshCmdField.setTypeface(Typeface.MONOSPACE);
+        sshCmdField.setSingleLine(true);
+        sshCmdField.setImeOptions(EditorInfo.IME_ACTION_SEND);
+        sshCmdField.setOnEditorActionListener((v, actionId, event) -> {
+            String cmd = sshCmdField.getText().toString().trim();
+            if (!cmd.isEmpty()) {
+                runSshCommand(cmd);
+                sshCmdField.setText("");
+            }
+            return true;
+        });
+        cmdBox.addView(sshCmdField);
+        inputRow.addView(cmdBox, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        MaterialButton runBtn = new MaterialButton(this);
+        runBtn.setText("Run");
+        runBtn.setAllCaps(false);
+        runBtn.setCornerRadius(dp(12));
+        runBtn.setBackgroundTintList(ColorStateList.valueOf(COL_RED));
+        runBtn.setTextColor(Color.WHITE);
+        runBtn.setOnClickListener(v -> {
+            String cmd = sshCmdField.getText().toString().trim();
+            if (!cmd.isEmpty()) {
+                runSshCommand(cmd);
+                sshCmdField.setText("");
+            }
+        });
+        LinearLayout.LayoutParams rbp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(52));
+        rbp.setMargins(dp(8), 0, 0, 0);
+        inputRow.addView(runBtn, rbp);
+
+        root.addView(inputRow, irp);
+        return root;
+    }
+
+    private void runSshCommand(String cmd) {
+        final String host = targetHost;
+        sshOutput.append("\n$ " + cmd + "\n");
+        smoothScrollToBottom(sshScroll, false);
+        new Thread(() -> {
+            try {
+                String res = Lamp.ssh(host, cmd);
+                runOnUiThread(() -> {
+                    sshOutput.append(res.isEmpty() ? "(no output)\n" : (res.endsWith("\n") ? res : res + "\n"));
+                    smoothScrollToBottom(sshScroll, false);
+                });
+            } catch (Exception e) {
+                runOnUiThread(() -> {
+                    sshOutput.append("[err] " + e.getMessage() + "\n");
+                    smoothScrollToBottom(sshScroll, false);
+                });
+            }
+        }).start();
+    }
+
+    private View buildFilesTab() {
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setPadding(dp(16), dp(8), dp(16), dp(16));
+
+        MaterialCardView pathCard = card();
+        LinearLayout pathRow = new LinearLayout(this);
+        pathRow.setOrientation(LinearLayout.HORIZONTAL);
+        pathRow.setGravity(Gravity.CENTER_VERTICAL);
+        pathRow.setPadding(dp(12), dp(8), dp(8), dp(8));
+
+        fmPathText = new TextView(this);
+        fmPathText.setText(currentPath);
+        fmPathText.setTypeface(Typeface.MONOSPACE);
+        fmPathText.setTextSize(13);
+        fmPathText.setTextColor(COL_TEXT);
+        fmPathText.setSingleLine(true);
+        pathRow.addView(fmPathText, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        MaterialButton upBtn = new MaterialButton(this);
+        upBtn.setText("Up");
+        upBtn.setAllCaps(false);
+        upBtn.setTextSize(12);
+        upBtn.setCornerRadius(dp(10));
+        upBtn.setBackgroundTintList(ColorStateList.valueOf(COL_SURFACE_ALT));
+        upBtn.setTextColor(COL_TEXT);
+        upBtn.setOnClickListener(v -> {
+            if (!"/".equals(currentPath)) {
+                int last = currentPath.lastIndexOf('/');
+                currentPath = last <= 0 ? "/" : currentPath.substring(0, last);
+                loadDirectory(currentPath);
+            }
+        });
+        pathRow.addView(upBtn, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(38)));
+
+        MaterialButton refBtn = new MaterialButton(this);
+        refBtn.setText("Reload");
+        refBtn.setAllCaps(false);
+        refBtn.setTextSize(12);
+        refBtn.setCornerRadius(dp(10));
+        refBtn.setBackgroundTintList(ColorStateList.valueOf(COL_SURFACE_ALT));
+        refBtn.setTextColor(COL_TEXT);
+        refBtn.setOnClickListener(v -> loadDirectory(currentPath));
+        LinearLayout.LayoutParams rfp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(38));
+        rfp.setMargins(dp(6), 0, 0, 0);
+        pathRow.addView(refBtn, rfp);
+
+        pathCard.addView(pathRow);
+        root.addView(pathCard);
+
+        fmStatus = new TextView(this);
+        fmStatus.setText("Tap Reload to browse the router filesystem");
+        fmStatus.setTextSize(11);
+        fmStatus.setTextColor(COL_MUTED);
+        fmStatus.setPadding(dp(4), dp(8), dp(4), dp(6));
+        root.addView(fmStatus);
+
+        ScrollView scroll = new ScrollView(this);
+        fmList = new LinearLayout(this);
+        fmList.setOrientation(LinearLayout.VERTICAL);
+        scroll.addView(fmList);
+        root.addView(scroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        return root;
+    }
+
+    private void loadDirectory(String path) {
+        final String host = targetHost;
+        final String safePath = path.replace("'", "'\\''");
+        fmPathText.setText(path);
+        fmStatus.setText("Loading " + path + " ...");
+        new Thread(() -> {
+            try {
+                String out = Lamp.ssh(host, "ls -1pA '" + safePath + "' 2>&1");
+                String[] lines = out.split("\n");
+                List<String> dirs = new ArrayList<>();
+                List<String> files = new ArrayList<>();
+                for (String l : lines) {
+                    String t = l.trim();
+                    if (t.isEmpty() || ".".equals(t) || "..".equals(t)) {
+                        continue;
+                    }
+                    if (t.endsWith("/")) {
+                        dirs.add(t);
+                    } else {
+                        files.add(t);
+                    }
+                }
+                Collections.sort(dirs);
+                Collections.sort(files);
+                runOnUiThread(() -> {
+                    fmList.removeAllViews();
+                    for (String d : dirs) {
+                        addFileRow(d, true);
+                    }
+                    for (String f : files) {
+                        addFileRow(f, false);
+                    }
+                    fmStatus.setText(dirs.size() + " folders, " + files.size() + " files");
+                });
+            } catch (Exception e) {
+                runOnUiThread(() -> fmStatus.setText("Error: " + e.getMessage()));
+            }
+        }).start();
+    }
+
+    private void addFileRow(String name, boolean isDir) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(12), dp(11), dp(12), dp(11));
+        row.setBackground(pillBg(COL_SURFACE, COL_STROKE, 12));
+        row.setClickable(true);
+
+        TextView badge = new TextView(this);
+        badge.setText(isDir ? "DIR" : "FILE");
+        badge.setTextSize(9);
+        badge.setTypeface(Typeface.DEFAULT_BOLD);
+        badge.setPadding(dp(6), dp(2), dp(6), dp(2));
+        int bc = isDir ? COL_AMBER : COL_MUTED;
+        badge.setTextColor(bc);
+        badge.setBackground(pillBg(COL_SURFACE_ALT, bc, 6));
+        row.addView(badge);
+
+        TextView tv = new TextView(this);
+        tv.setText(isDir ? name.substring(0, name.length() - 1) : name);
+        tv.setTextSize(13);
+        tv.setTextColor(isDir ? COL_TEXT : COL_MUTED);
+        tv.setTypeface(Typeface.MONOSPACE);
+        tv.setPadding(dp(10), 0, 0, 0);
+        row.addView(tv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        row.setOnClickListener(v -> {
+            String clean = isDir ? name.substring(0, name.length() - 1) : name;
+            String next = "/".equals(currentPath) ? "/" + clean : currentPath + "/" + clean;
+            if (isDir) {
+                currentPath = next;
+                loadDirectory(currentPath);
+            } else {
+                previewFile(next);
+            }
+        });
+
+        LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        rp.setMargins(0, 0, 0, dp(6));
+        fmList.addView(row, rp);
+    }
+
+    private void previewFile(String path) {
+        final String host = targetHost;
+        final String safe = path.replace("'", "'\\''");
+        fmStatus.setText("Reading " + path + " ...");
+        new Thread(() -> {
+            try {
+                String content = Lamp.ssh(host, "head -c 16384 '" + safe + "' 2>&1");
+                runOnUiThread(() -> {
+                    fmStatus.setText("Opened " + path);
+                    ScrollView sv = new ScrollView(this);
+                    sv.setBackgroundColor(COL_TERM_BG);
+                    TextView tv = new TextView(this);
+                    tv.setTypeface(Typeface.MONOSPACE);
+                    tv.setTextSize(11);
+                    tv.setTextColor(COL_TERM_FG);
+                    tv.setPadding(dp(14), dp(14), dp(14), dp(14));
+                    tv.setText(content.isEmpty() ? "(empty file)" : content);
+                    sv.addView(tv);
+                    new AlertDialog.Builder(this)
+                            .setTitle(path)
+                            .setView(sv)
+                            .setPositiveButton("Close", null)
+                            .show();
+                });
+            } catch (Exception e) {
+                runOnUiThread(() -> fmStatus.setText("Read failed: " + e.getMessage()));
+            }
+        }).start();
+    }
+
+    private View buildStatsTab() {
+        ScrollView outer = new ScrollView(this);
+        outer.setFillViewport(true);
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setPadding(dp(16), dp(8), dp(16), dp(24));
+        outer.addView(root);
+
+        LinearLayout top = new LinearLayout(this);
+        top.setOrientation(LinearLayout.HORIZONTAL);
+        top.setGravity(Gravity.CENTER_VERTICAL);
+        statsStatus = new TextView(this);
+        statsStatus.setText("Tap Refresh to query router stats");
+        statsStatus.setTextSize(12);
+        statsStatus.setTextColor(COL_MUTED);
+        top.addView(statsStatus, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        MaterialButton refresh = new MaterialButton(this);
+        refresh.setText("Refresh");
+        refresh.setAllCaps(false);
+        refresh.setCornerRadius(dp(12));
+        refresh.setBackgroundTintList(ColorStateList.valueOf(COL_SURFACE_ALT));
+        refresh.setTextColor(COL_TEXT);
+        refresh.setOnClickListener(v -> refreshStats());
+        top.addView(refresh);
+        root.addView(top);
+
+        statsHostVal = addStatCard(root, "HOST", targetHost);
+        statsKernelVal = addStatCard(root, "KERNEL", "—");
+        statsUptimeVal = addStatCard(root, "UPTIME", "—");
+        statsLoadVal = addStatCard(root, "LOAD AVERAGE", "—");
+
+        // Memory card with progress bar
+        MaterialCardView memCard = card();
+        LinearLayout mc = new LinearLayout(this);
+        mc.setOrientation(LinearLayout.VERTICAL);
+        mc.setPadding(dp(14), dp(12), dp(14), dp(12));
+        mc.addView(label("MEMORY", 11, COL_ACCENT));
+        statsMemVal = new TextView(this);
+        statsMemVal.setText("—");
+        statsMemVal.setTextSize(14);
+        statsMemVal.setTextColor(COL_TEXT);
+        statsMemVal.setTypeface(Typeface.MONOSPACE);
+        statsMemVal.setPadding(0, dp(4), 0, dp(8));
+        mc.addView(statsMemVal);
+        statsMemBar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        statsMemBar.setMax(100);
+        statsMemBar.setProgress(0);
+        statsMemBar.setProgressTintList(ColorStateList.valueOf(COL_GREEN));
+        mc.addView(statsMemBar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(8)));
+        memCard.addView(mc);
+        LinearLayout.LayoutParams mcp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        mcp.setMargins(0, dp(10), 0, 0);
+        root.addView(memCard, mcp);
+
+        // Disk card with progress bar
+        MaterialCardView diskCard = card();
+        LinearLayout dc = new LinearLayout(this);
+        dc.setOrientation(LinearLayout.VERTICAL);
+        dc.setPadding(dp(14), dp(12), dp(14), dp(12));
+        dc.addView(label("STORAGE (/)", 11, COL_ACCENT));
+        statsDiskVal = new TextView(this);
+        statsDiskVal.setText("—");
+        statsDiskVal.setTextSize(14);
+        statsDiskVal.setTextColor(COL_TEXT);
+        statsDiskVal.setTypeface(Typeface.MONOSPACE);
+        statsDiskVal.setPadding(0, dp(4), 0, dp(8));
+        dc.addView(statsDiskVal);
+        statsDiskBar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        statsDiskBar.setMax(100);
+        statsDiskBar.setProgress(0);
+        statsDiskBar.setProgressTintList(ColorStateList.valueOf(COL_AMBER));
+        dc.addView(statsDiskBar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(8)));
+        diskCard.addView(dc);
+        LinearLayout.LayoutParams dcp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        dcp.setMargins(0, dp(10), 0, 0);
+        root.addView(diskCard, dcp);
+
+        // Raw output
+        MaterialCardView rawCard = card();
+        LinearLayout rc = new LinearLayout(this);
+        rc.setOrientation(LinearLayout.VERTICAL);
+        rc.setPadding(dp(14), dp(12), dp(14), dp(12));
+        rc.addView(label("RAW SNAPSHOT", 11, COL_MUTED));
+        statsRawOutput = new TextView(this);
+        statsRawOutput.setTypeface(Typeface.MONOSPACE);
+        statsRawOutput.setTextSize(11);
+        statsRawOutput.setTextColor(COL_TERM_FG);
+        statsRawOutput.setPadding(0, dp(6), 0, 0);
+        statsRawOutput.setText("—");
+        rc.addView(statsRawOutput);
+        rawCard.addView(rc);
+        LinearLayout.LayoutParams rcp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        rcp.setMargins(0, dp(10), 0, 0);
+        root.addView(rawCard, rcp);
+
+        return outer;
+    }
+
+    private TextView addStatCard(LinearLayout parent, String title, String value) {
+        MaterialCardView c = card();
+        LinearLayout inner = new LinearLayout(this);
+        inner.setOrientation(LinearLayout.VERTICAL);
+        inner.setPadding(dp(14), dp(12), dp(14), dp(12));
+        inner.addView(label(title, 11, COL_ACCENT));
+        TextView tv = new TextView(this);
+        tv.setText(value);
+        tv.setTextSize(14);
+        tv.setTextColor(COL_TEXT);
+        tv.setTypeface(Typeface.MONOSPACE);
+        tv.setPadding(0, dp(4), 0, 0);
+        inner.addView(tv);
+        c.addView(inner);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.setMargins(0, dp(10), 0, 0);
+        parent.addView(c, lp);
+        return tv;
+    }
+
+    private void refreshStats() {
+        final String host = targetHost;
+        statsStatus.setText("Querying " + host + " ...");
+        new Thread(() -> {
+            try {
+                String cmd = "echo \"@@KERNEL@@\"; uname -sr; echo \"@@UPTIME@@\"; uptime; echo \"@@LOAD@@\"; cat /proc/loadavg; echo \"@@MEM@@\"; free -m 2>/dev/null || cat /proc/meminfo | head -n 5; echo \"@@DISK@@\"; df -h / | tail -n 1";
+                String out = Lamp.ssh(host, cmd);
+                runOnUiThread(() -> {
+                    statsHostVal.setText(host);
+                    statsRawOutput.setText(out.trim());
+                    String[] sections = out.split("@@");
+                    for (int i = 0; i < sections.length - 1; i++) {
+                        String key = sections[i].trim();
+                        String val = sections[i + 1].trim();
+                        if ("KERNEL".equals(key)) {
+                            statsKernelVal.setText(val);
+                        } else if ("UPTIME".equals(key)) {
+                            statsUptimeVal.setText(val);
+                        } else if ("LOAD".equals(key)) {
+                            statsLoadVal.setText(val);
+                        } else if ("MEM".equals(key)) {
+                            statsMemVal.setText(val.split("\n")[0]);
+                            for (String ln : val.split("\n")) {
+                                if (ln.startsWith("Mem:")) {
+                                    String[] parts = ln.trim().split("\\s+");
+                                    if (parts.length >= 3) {
+                                        try {
+                                            long total = Long.parseLong(parts[1]);
+                                            long used = Long.parseLong(parts[2]);
+                                            if (total > 0) {
+                                                int pct = (int) ((used * 100) / total);
+                                                statsMemBar.setProgress(pct);
+                                                statsMemVal.setText(used + " / " + total + " MB (" + pct + "%)");
+                                            }
+                                        } catch (NumberFormatException ignored) {
+                                        }
+                                    }
+                                }
+                            }
+                        } else if ("DISK".equals(key)) {
+                            statsDiskVal.setText(val);
+                            String[] parts = val.trim().split("\\s+");
+                            for (String p : parts) {
+                                if (p.endsWith("%")) {
+                                    try {
+                                        statsDiskBar.setProgress(Integer.parseInt(p.replace("%", "")));
+                                    } catch (NumberFormatException ignored) {
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    String stamp = new SimpleDateFormat("HH:mm:ss", Locale.ROOT).format(new Date());
+                    statsStatus.setText("Updated at " + stamp);
+                });
+            } catch (Exception e) {
+                runOnUiThread(() -> statsStatus.setText("Error: " + e.getMessage()));
+            }
+        }).start();
     }
 
     private void beginJob() {
         if (busy[0]) {
             logLine("[ui] already running");
             return;
-        } else if (urlField.getText().toString().trim().isEmpty()) {
-            logLine("[ui] empty url, using default");
-            urlField.setText(getString(R.string.default_url));
-        } else {
-            busy[0] = true;
-            startButton.setEnabled(false);
-            progress.setVisibility(View.VISIBLE);
-            final String u = urlField.getText().toString().trim();
-            final String p = passField.getText().toString();
-            logLine("[ui] start jb :: " + u);
-            new Thread(() -> {
-                Rig rig = null;
-                try {
-                    rig = new Rig(u, p, sink);
-                    targetHost = rig.host;
-                    boolean won = rig.unlock();
-                    if (won) {
-                        sshLine = "ssh root@" + rig.host;
-                        runOnUiThread(() -> {
-                            sshText.setText(sshLine);
-                            successCard.setVisibility(View.VISIBLE);
-                            ledCard.setVisibility(View.VISIBLE);
-                        });
-                        logLine("[ui] success, ssh and led panel unlocked");
-                    } else {
-                        logLine("[ui] unlock did not complete");
-                    }
-                } catch (Exception e) {
-                    logLine("[ui] error :: " + e);
-                } finally {
-                    busy[0] = false;
-                    runOnUiThread(() -> {
-                        startButton.setEnabled(true);
-                        progress.setVisibility(View.GONE);
-                    });
-                    if (rig == null) {
-                        logLine("[ui] rig was null");
-                    }
-                }
-            }).start();
         }
+        String rawUrl = urlField.getText().toString().trim();
+        if (rawUrl.isEmpty()) {
+            rawUrl = getString(R.string.default_url);
+            urlField.setText(rawUrl);
+        }
+        prefs.edit().putString(KEY_URL, rawUrl).apply();
+
+        busy[0] = true;
+        startButton.setEnabled(false);
+        progress.setVisibility(View.VISIBLE);
+        final String u = rawUrl;
+        final String p = passField.getText().toString();
+        logLine("[ui] start jb :: " + u);
+        new Thread(() -> {
+            Rig rig = null;
+            try {
+                rig = new Rig(u, p, sink);
+                targetHost = rig.host;
+                boolean won = rig.unlock();
+                if (won) {
+                    isJailbroken = true;
+                    isVerified = false;
+                    prefs.edit()
+                            .putBoolean(KEY_JAILBROKEN, true)
+                            .putString(KEY_HOST, targetHost)
+                            .apply();
+                    updateStatusUi("JAILBROKEN • VERIFYING...", "Unlock complete, verifying root SSH on " + targetHost, COL_AMBER);
+                    logLine("[ui] success — verifying SSH and unlocking tools");
+                    verifyJailbreak(true);
+                } else {
+                    logLine("[ui] unlock did not complete");
+                }
+            } catch (Exception e) {
+                logLine("[ui] error :: " + e);
+            } finally {
+                busy[0] = false;
+                runOnUiThread(() -> {
+                    startButton.setEnabled(true);
+                    progress.setVisibility(View.GONE);
+                });
+                if (rig == null) {
+                    logLine("[ui] rig was null");
+                }
+            }
+        }).start();
     }
 }
