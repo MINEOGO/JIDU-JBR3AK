@@ -89,7 +89,7 @@ public final class Glass {
 
         GradientDrawable sheen = new GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{Color.argb(28, 255, 255, 255), Color.argb(4, 255, 255, 255), Color.TRANSPARENT}
+                new int[]{Color.argb(12, 255, 255, 255), Color.TRANSPARENT, Color.TRANSPARENT}
         );
         sheen.setCornerRadius(r);
         return new LayerDrawable(new Drawable[]{body, sheen});

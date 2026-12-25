@@ -278,6 +278,7 @@ public class Entry extends AppCompatActivity {
 
     private TextView glassChip(String text, int textColor, Runnable action) {
         TextView c = txt(text, 11, textColor, false);
+        c.setSingleLine(true);
         c.setPadding(dp(12), dp(7), dp(12), dp(7));
         c.setBackground(Glass.pill(this, Glass.GLASS_FILL_SUBTLE, Glass.GLASS_BORDER, 99));
         c.setClickable(true);
@@ -462,7 +463,10 @@ public class Entry extends AppCompatActivity {
                     String stamp = new SimpleDateFormat("HH:mm", Locale.ROOT).format(new Date(now));
                     updateStatusUi("VERIFIED", "Root SSH confirmed at " + stamp, Glass.ACCENT_MINT);
                     runOnUiThread(() -> {
-                        if (homeModelVal != null) homeModelVal.setText(model);
+                        if (homeModelVal != null) {
+                            String cleanModel = model.replace("Qualcomm Technologies, Inc. ", "").replace("Qualcomm Technologies ", "").trim();
+                            homeModelVal.setText(cleanModel.isEmpty() ? "JIDU Router" : cleanModel);
+                        }
                     });
                     logLine("[chk] root SSH verified (uid=0) • " + model);
                     startStatsPolling();
@@ -601,7 +605,7 @@ public class Entry extends AppCompatActivity {
         dock.setOrientation(LinearLayout.HORIZONTAL);
         dock.setGravity(Gravity.CENTER);
         dock.setBackground(Glass.panel(this, Glass.GLASS_DOCK_FILL, Glass.GLASS_BORDER_BRIGHT, 28));
-        dock.setPadding(dp(6), dp(6), dp(6), dp(6));
+        dock.setPadding(dp(8), dp(6), dp(8), dp(6));
         dock.setElevation(dp(12));
 
         String[] labels = {"Home", "Terminal", "Network", "Files", "Settings"};
@@ -655,14 +659,14 @@ public class Entry extends AppCompatActivity {
             }
             if (dockItems[i] != null) {
                 if (active) {
-                    dockItems[i].setBackground(Glass.pill(this, Color.argb(66, 122, 184, 255), Color.argb(120, 122, 184, 255), 22));
-                    dockItems[i].animate().scaleX(1.03f).scaleY(1.03f).setDuration(160).start();
+                    dockItems[i].setBackground(Glass.pill(this, Color.argb(66, 122, 184, 255), Color.argb(120, 122, 184, 255), 18));
+                    dockItems[i].animate().scaleX(1f).scaleY(1f).setDuration(140).start();
                     dockIcons[i].setImageDrawable(svg(icons[i], "#F1F5FF", 19));
                     dockLabels[i].setTextColor(Glass.TEXT_PRIMARY);
                     dockLabels[i].setTypeface(Typeface.DEFAULT_BOLD);
                 } else {
                     dockItems[i].setBackgroundColor(Color.TRANSPARENT);
-                    dockItems[i].animate().scaleX(1f).scaleY(1f).setDuration(160).start();
+                    dockItems[i].animate().scaleX(0.96f).scaleY(0.96f).setDuration(140).start();
                     dockIcons[i].setImageDrawable(svg(icons[i], "#7E8FAE", 19));
                     dockLabels[i].setTextColor(Glass.TEXT_MUTED);
                     dockLabels[i].setTypeface(Typeface.DEFAULT);
@@ -1147,14 +1151,17 @@ public class Entry extends AppCompatActivity {
         frame.setPadding(dp(2), dp(2), dp(2), dp(2));
         sshScroll = new ScrollView(this);
         sshScroll.setSmoothScrollingEnabled(true);
+        HorizontalScrollView sshHScroll = new HorizontalScrollView(this);
+        sshHScroll.setFillViewport(true);
         sshOutput = new TextView(this);
         sshOutput.setTypeface(Typeface.MONOSPACE);
-        sshOutput.setTextSize(12);
+        sshOutput.setTextSize(10.5f);
         sshOutput.setTextColor(Glass.TEXT_PRIMARY);
         sshOutput.setLineSpacing(dp(2), 1f);
         sshOutput.setPadding(dp(12), dp(12), dp(12), dp(12));
         sshOutput.setText("SSH session ready.\n");
-        sshScroll.addView(sshOutput);
+        sshHScroll.addView(sshOutput);
+        sshScroll.addView(sshHScroll);
         frame.addView(sshScroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         root.addView(frame, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
@@ -2038,6 +2045,8 @@ public class Entry extends AppCompatActivity {
         apcp.setMargins(0, dp(10), 0, 0);
         appCard.addView(sectionLabel("APPLICATION", Glass.TEXT_SECONDARY));
         appCard.addView(txt("Version " + installedVersion() + "  •  JIDU 6j01 / 6j11", 12, Glass.TEXT_PRIMARY, false));
+        HorizontalScrollView aScroll = new HorizontalScrollView(this);
+        aScroll.setHorizontalScrollBarEnabled(false);
         LinearLayout aRow = new LinearLayout(this);
         aRow.setOrientation(LinearLayout.HORIZONTAL);
         LinearLayout.LayoutParams arp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -2051,7 +2060,8 @@ public class Entry extends AppCompatActivity {
             prefs.edit().remove(KEY_SSH_PASS).apply();
             svcStatus.setText("Saved SSH password cleared");
         }));
-        appCard.addView(aRow, arp);
+        aScroll.addView(aRow);
+        appCard.addView(aScroll, arp);
         root.addView(appCard, apcp);
         return outer;
     }
