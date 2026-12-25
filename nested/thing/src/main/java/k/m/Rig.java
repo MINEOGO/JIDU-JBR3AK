@@ -7,6 +7,7 @@ import javax.net.ssl.SSLContext;
 import javax.net.ssl.TrustManager;
 import javax.net.ssl.X509TrustManager;
 import java.io.ByteArrayOutputStream;
+import java.net.HttpURLConnection;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -43,6 +44,11 @@ public class Rig {
             p = "Jiocentrum";
         }
         base = b.trim().endsWith("/") ? b.trim().substring(0, b.trim().length() - 1) : b.trim();
+        if (base.startsWith("http://")) {
+            base = "https://" + base.substring(7);
+        } else if (!base.startsWith("https://")) {
+            base = "https://" + base;
+        }
         URI u = new URI(base);
         host = u.getHost();
         if (host == null || host.isEmpty()) {
@@ -94,7 +100,7 @@ public class Rig {
     }
 
     public JSONObject call(String method, JSONObject params) throws Exception {
-        HttpsURLConnection conn = (HttpsURLConnection) new URL(base + "/WCGI").openConnection();
+        HttpURLConnection conn = (HttpURLConnection) new URL(base + "/WCGI").openConnection();
         conn.setRequestMethod("POST");
         conn.setConnectTimeout(9000);
         conn.setReadTimeout(16000);
@@ -139,6 +145,7 @@ public class Rig {
         call("preLogin", null);
         JSONObject reply = call("login", new JSONObject().put("username", "admin").put("password", pass));
         String code = reply.optString("code");
+        JSONObject post = null;
         if (ok(reply)) {
             JSONObject res = reply.optJSONObject("results");
             String tok = res == null ? "" : res.optString("token", "");
@@ -155,26 +162,32 @@ public class Rig {
             if (held == null || held.optString("token", "").isEmpty() || held.optString("loggedId", "").isEmpty()) {
                 throw new IOException("admin session held: " + code);
             }
-            token = held.optString("token").split("-", 2)[0];
+            String heldTok = held.optString("token");
+            if (heldTok.contains("-")) {
+                String[] halves = heldTok.split("-", 2);
+                token = halves[0];
+                cookie = halves[1];
+            } else {
+                token = heldTok;
+            }
             JSONObject takeover = new JSONObject()
                     .put("loggedId", held.optString("loggedId"))
                     .put("authHeader", "Bearer " + token);
-            JSONObject post = call("postLogin", takeover);
-            if (!ok(post)) {
-                throw new IOException("takeover failed: " + post.optString("code"));
-            }
+            post = call("postLogin", takeover);
         } else {
             throw new IOException("login failed: " + code + " " + reply.optString("message"));
         }
         if (token == null || token.isEmpty()) {
             throw new IOException("login gave no session token");
         }
-        JSONObject after = call("postLogin", null);
-        if ("ERR_POSTLOGIN_FACTORY_RESET".equals(after.optString("code"))) {
+        if (post == null) {
+            post = call("postLogin", null);
+        }
+        if ("ERR_POSTLOGIN_FACTORY_RESET".equals(post.optString("code"))) {
             throw new IOException("factory wizard not completed");
         }
-        if (!ok(after)) {
-            throw new IOException("postLogin failed: " + after.optString("code"));
+        if (!ok(post)) {
+            throw new IOException("postLogin failed: " + post.optString("code"));
         }
         sink.line("  [auth] session ready");
     }

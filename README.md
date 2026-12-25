@@ -40,13 +40,13 @@ The three RGB channels on these boards are binary GPIO outputs. The colour wheel
 
 ## <img src="docs/icons/package.svg" width="22" alt="" /> Building with GitHub Actions
 
-The repository compiles automatically on every push to `main` and pull request, and can also be triggered manually from **Actions → build apk → Run workflow**. Every `main` push or manual run publishes a GitHub Release (`v1.2.<build>`) with the installable APK attached.
+The repository compiles automatically on every push to `main` and pull request, and can also be triggered manually from **Actions → build apk → Run workflow**. Every `main` push or manual run publishes a GitHub Release (`v1.3.<build>`) with the installable APK attached.
 
 1. `.github/workflows/build.yml` starts an `ubuntu-latest` runner.
 2. `actions/setup-java@v4` installs Temurin JDK 17.
 3. `android-actions/setup-android@v3` installs the Android command-line tools; `sdkmanager` adds `platforms;android-36` and `build-tools;36.0.0`.
 4. `./gradlew assembleDebug --no-daemon --stacktrace` resolves Gradle 8.13, Android Gradle Plugin 8.13.2, JSch 0.2.26 and AndroidSVG 1.4 from Google Maven and Maven Central, then builds the APK with `compileSdk 36` and `targetSdk 36`.
-5. `actions/upload-artifact@v4` publishes `airfiber-jbr3ak-debug`, and `softprops/action-gh-release@v2` attaches `airfiber-jbr3ak-1.2.apk` to the run's GitHub Release. Download it from **Releases** (or the run's Artifacts section) and install on Android 8.0 through Android 16 with `adb install` or by opening the file on the phone.
+5. `actions/upload-artifact@v4` publishes `airfiber-jbr3ak-debug`, and `softprops/action-gh-release@v2` attaches `airfiber-jbr3ak-1.3.apk` to the run's GitHub Release. Download it from **Releases** (or the run's Artifacts section) and install on Android 8.0 through Android 16 with `adb install` or by opening the file on the phone.
 
 Android 16 (API 36) enforces edge-to-edge for `targetSdk 36`; the app applies system-bar insets to its root view so the controls stay clear of the status and navigation bars.
 
