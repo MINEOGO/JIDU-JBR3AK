@@ -101,16 +101,17 @@ public class Entry extends AppCompatActivity {
     private final View[] tabViews = new View[TAB_COUNT];
     private final LinearLayout[] dockItems = new LinearLayout[TAB_COUNT];
     private final ImageView[] dockIcons = new ImageView[TAB_COUNT];
-    private final TextView[] dockLabels = new TextView[TAB_COUNT];
-    private LinearLayout dockContainer;
+    private View dockLens;
+    private FrameLayout dockContainer;
     private int currentTab = TAB_HOME;
 
-    // Home tab views
     private TextView homeStatusBadge;
     private TextView homeStatusDetail;
     private TextView homeHostVal;
     private TextView homeModelVal;
     private TextView homeSshBadge;
+    private TextView bootSshBtn;
+    private boolean bootSshEnabled = false;
     private TextInputEditText urlField;
     private TextInputEditText passField;
     private TextView startBtn;
@@ -469,6 +470,7 @@ public class Entry extends AppCompatActivity {
                         }
                     });
                     logLine("[chk] root SSH verified (uid=0) • " + model);
+                    checkBootSsh();
                     startStatsPolling();
                 } else {
                     isVerified = false;
@@ -600,42 +602,59 @@ public class Entry extends AppCompatActivity {
         }
     }
 
-    private LinearLayout buildFloatingDock() {
-        LinearLayout dock = new LinearLayout(this);
-        dock.setOrientation(LinearLayout.HORIZONTAL);
-        dock.setGravity(Gravity.CENTER);
-        dock.setBackground(Glass.panel(this, Glass.GLASS_DOCK_FILL, Glass.GLASS_BORDER_BRIGHT, 28));
-        dock.setPadding(dp(8), dp(6), dp(8), dp(6));
-        dock.setElevation(dp(12));
+    private FrameLayout buildFloatingDock() {
+        FrameLayout wrapper = new FrameLayout(this);
+        wrapper.setBackground(Glass.panel(this, Glass.GLASS_DOCK_FILL, Glass.GLASS_BORDER_BRIGHT, 30));
+        wrapper.setPadding(dp(6), dp(6), dp(6), dp(6));
+        wrapper.setElevation(dp(12));
 
-        String[] labels = {"Home", "Terminal", "Network", "Files", "Settings"};
+        dockLens = new View(this);
+        dockLens.setBackground(Glass.panel(this, Color.argb(64, 122, 184, 255), Color.argb(140, 255, 255, 255), 24));
+        wrapper.addView(dockLens, new FrameLayout.LayoutParams(dp(56), dp(46)));
+
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER);
+
         String[] icons = {"zap", "terminal", "wifi", "package", "cpu"};
-
         for (int i = 0; i < TAB_COUNT; i++) {
             final int idx = i;
             LinearLayout item = new LinearLayout(this);
             item.setOrientation(LinearLayout.VERTICAL);
             item.setGravity(Gravity.CENTER);
-            item.setPadding(dp(4), dp(8), dp(4), dp(7));
+            item.setPadding(0, dp(10), 0, dp(10));
             item.setClickable(true);
             item.setFocusable(true);
 
             ImageView iv = new ImageView(this);
-            iv.setImageDrawable(svg(icons[i], "#A3B1CC", 19));
+            iv.setImageDrawable(svg(icons[i], "#A3B1CC", 24));
             iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
-            item.addView(iv, new LinearLayout.LayoutParams(dp(22), dp(22)));
-
-            TextView tv = txt(labels[i], 10, Glass.TEXT_SECONDARY, false);
-            tv.setPadding(0, dp(2), 0, 0);
-            item.addView(tv);
+            item.addView(iv, new LinearLayout.LayoutParams(dp(26), dp(26)));
 
             item.setOnClickListener(v -> switchTab(idx));
             dockItems[i] = item;
             dockIcons[i] = iv;
-            dockLabels[i] = tv;
-            dock.addView(item, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            row.addView(item, new LinearLayout.LayoutParams(0, dp(46), 1f));
         }
-        return dock;
+        wrapper.addView(row, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(46)));
+        wrapper.post(() -> moveDockLens(currentTab, false));
+        return wrapper;
+    }
+
+    private void moveDockLens(int tab, boolean animate) {
+        if (dockLens == null || dockItems[tab] == null || dockItems[tab].getWidth() <= 0) return;
+        int targetW = dockItems[tab].getWidth();
+        float targetX = dockItems[tab].getX();
+        FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) dockLens.getLayoutParams();
+        if (lp.width != targetW) {
+            lp.width = targetW;
+            dockLens.setLayoutParams(lp);
+        }
+        if (animate) {
+            dockLens.animate().translationX(targetX).setDuration(240).setInterpolator(new DecelerateInterpolator(2.2f)).start();
+        } else {
+            dockLens.setTranslationX(targetX);
+        }
     }
 
     private void switchTab(int tab) {
@@ -657,22 +676,12 @@ public class Entry extends AppCompatActivity {
                     tabViews[i].setVisibility(View.GONE);
                 }
             }
-            if (dockItems[i] != null) {
-                if (active) {
-                    dockItems[i].setBackground(Glass.pill(this, Color.argb(66, 122, 184, 255), Color.argb(120, 122, 184, 255), 18));
-                    dockItems[i].animate().scaleX(1f).scaleY(1f).setDuration(140).start();
-                    dockIcons[i].setImageDrawable(svg(icons[i], "#F1F5FF", 19));
-                    dockLabels[i].setTextColor(Glass.TEXT_PRIMARY);
-                    dockLabels[i].setTypeface(Typeface.DEFAULT_BOLD);
-                } else {
-                    dockItems[i].setBackgroundColor(Color.TRANSPARENT);
-                    dockItems[i].animate().scaleX(0.96f).scaleY(0.96f).setDuration(140).start();
-                    dockIcons[i].setImageDrawable(svg(icons[i], "#7E8FAE", 19));
-                    dockLabels[i].setTextColor(Glass.TEXT_MUTED);
-                    dockLabels[i].setTypeface(Typeface.DEFAULT);
-                }
+            if (dockIcons[i] != null) {
+                dockIcons[i].setImageDrawable(svg(icons[i], active ? "#F1F5FF" : "#7E8FAE", 24));
+                dockIcons[i].animate().scaleX(active ? 1.08f : 0.94f).scaleY(active ? 1.08f : 0.94f).alpha(active ? 1f : 0.72f).setDuration(180).start();
             }
         }
+        moveDockLens(tab, true);
         if (tab == TAB_HOME && (isJailbroken || isVerified)) startStatsPolling();
         else stopStatsPolling();
 
@@ -730,6 +739,11 @@ public class Entry extends AppCompatActivity {
         mbp.setMargins(dp(8), 0, 0, 0);
         metaRow.addView(modelBox, mbp);
         hero.addView(metaRow);
+
+        bootSshBtn = glassBtn("Boot SSH: Checking…", Glass.GLASS_FILL_SUBTLE, Glass.GLASS_BORDER, Glass.TEXT_SECONDARY, this::toggleBootSsh);
+        LinearLayout.LayoutParams bsp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        bsp.setMargins(0, dp(10), 0, 0);
+        hero.addView(bootSshBtn, bsp);
         root.addView(hero);
 
         // Quick-access row
@@ -953,6 +967,49 @@ public class Entry extends AppCompatActivity {
     }
 
     // ==================== REALTIME ANALYTICS ====================
+    private void checkBootSsh() {
+        new Thread(() -> {
+            try {
+                String out = Lamp.ssh(targetHost, "[ -e /etc/rc.d/S99idu-ssh ] && echo ON || echo OFF").trim();
+                bootSshEnabled = "ON".equals(out);
+                updateBootSshUi();
+            } catch (Exception e) {
+                runOnUiThread(() -> {
+                    if (bootSshBtn != null) bootSshBtn.setText("Boot SSH: Unavailable");
+                });
+            }
+        }).start();
+    }
+
+    private void updateBootSshUi() {
+        runOnUiThread(() -> {
+            if (bootSshBtn == null) return;
+            int col = bootSshEnabled ? Glass.ACCENT_MINT : Glass.TEXT_SECONDARY;
+            bootSshBtn.setText(bootSshEnabled ? "SSH Auto-Start on Boot: ON" : "SSH Auto-Start on Boot: OFF");
+            bootSshBtn.setTextColor(col);
+            bootSshBtn.setBackground(Glass.statusPill(this, bootSshEnabled ? Glass.ACCENT_MINT : Glass.TEXT_MUTED));
+        });
+    }
+
+    private void toggleBootSsh() {
+        final boolean enable = !bootSshEnabled;
+        if (bootSshBtn != null) bootSshBtn.setText(enable ? "Enabling Boot SSH…" : "Disabling Boot SSH…");
+        String cmd = enable
+                ? "if [ ! -x /etc/init.d/idu-ssh ]; then cat > /etc/init.d/idu-ssh <<'INIT'\n#!/bin/sh /etc/rc.common\nSTART=99\nSTOP=01\nstart() { dropbear -R -p 0.0.0.0:22 >/dev/null 2>&1; return 0; }\nstop()  { killall dropbear >/dev/null 2>&1; return 0; }\nreload() { start; }\nINIT\nchmod +x /etc/init.d/idu-ssh; fi; ln -sf ../init.d/idu-ssh /etc/rc.d/S99idu-ssh; ln -sf ../init.d/idu-ssh /etc/rc.d/K01idu-ssh; echo ON"
+                : "rm -f /etc/rc.d/S99idu-ssh /etc/rc.d/K01idu-ssh; echo OFF";
+        new Thread(() -> {
+            try {
+                String out = Lamp.ssh(targetHost, cmd).trim();
+                bootSshEnabled = out.endsWith("ON");
+                updateBootSshUi();
+                logLine("[boot-ssh] " + (bootSshEnabled ? "enabled" : "disabled"));
+            } catch (Exception e) {
+                logLine("[boot-ssh] failed :: " + e.getMessage());
+                maybePromptSshPassword(e, this::toggleBootSsh);
+            }
+        }).start();
+    }
+
     private void startStatsPolling() {
         if (statsPolling) return;
         statsPolling = true;
