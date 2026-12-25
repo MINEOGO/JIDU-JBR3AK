@@ -2843,9 +2843,20 @@ public class Entry extends AppCompatActivity {
                                     try {
                                         String targetIp = safeHost;
                                         if (!safeHost.matches("^\\d{1,3}(\\.\\d{1,3}){3}$")) {
-                                            String resolved = Lamp.ssh(targetHost, "nslookup '" + safeHost + "' 2>/dev/null | awk '/^Address/ { a=$NF } END { print a }'").trim();
+                                            String resolved = Lamp.ssh(targetHost, "nslookup '" + safeHost + "' 2>/dev/null | grep -oE '([0-9]{1,3}\\.){3}[0-9]{1,3}' | tail -n 1").trim();
+                                            if (!resolved.matches("^\\d{1,3}(\\.\\d{1,3}){3}$")) {
+                                                resolved = Lamp.ssh(targetHost, "ping -c 1 -W 2 '" + safeHost + "' 2>/dev/null | grep -oE '([0-9]{1,3}\\.){3}[0-9]{1,3}' | head -n 1").trim();
+                                            }
                                             if (resolved.matches("^\\d{1,3}(\\.\\d{1,3}){3}$")) {
                                                 targetIp = resolved;
+                                            } else {
+                                                runOnUiThread(() -> {
+                                                    redirSummary.setText("Could not resolve " + safeHost + " to IPv4");
+                                                    if (netOutput != null) {
+                                                        netOutput.setText("[redirect] Failed to resolve hostname: " + safeHost);
+                                                    }
+                                                });
+                                                return;
                                             }
                                         }
                                         String dst = targetIp + ":" + safePort;
@@ -2863,8 +2874,23 @@ public class Entry extends AppCompatActivity {
                                         cmd.append("iptables -t nat -C POSTROUTING -d ").append(targetIp)
                                                 .append(" -j MASQUERADE 2>/dev/null || iptables -t nat -A POSTROUTING -d ")
                                                 .append(targetIp).append(" -j MASQUERADE 2>&1");
-                                        Lamp.ssh(targetHost, cmd.toString());
-                                        runOnUiThread(this::loadRedirectRules);
+                                        String out = Lamp.ssh(targetHost, cmd.toString()).trim();
+                                        final String finalOut = out;
+                                        final String finalDst = dst;
+                                        runOnUiThread(() -> {
+                                            if (netOutput != null) {
+                                                netOutput.setText(finalOut.isEmpty() ? "[redirect] Added rule -> " + finalDst : "[redirect] " + finalDst + "\n" + finalOut);
+                                            }
+                                            if (!finalOut.isEmpty() && (finalOut.toLowerCase(Locale.ROOT).contains("error")
+                                                    || finalOut.toLowerCase(Locale.ROOT).contains("fail")
+                                                    || finalOut.toLowerCase(Locale.ROOT).contains("not found")
+                                                    || finalOut.toLowerCase(Locale.ROOT).contains("bad")
+                                                    || finalOut.toLowerCase(Locale.ROOT).contains("unknown"))) {
+                                                redirSummary.setText("Error: " + finalOut.split("\n")[0]);
+                                            } else {
+                                                loadRedirectRules();
+                                            }
+                                        });
                                     } catch (Exception e) {
                                         runOnUiThread(() -> redirSummary.setText("Redirect failed: " + e.getMessage()));
                                         maybePromptSshPassword(e, this::loadRedirectRules);
