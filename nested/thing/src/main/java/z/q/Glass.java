@@ -79,20 +79,68 @@ public final class Glass {
         return new LayerDrawable(new Drawable[]{base, glowTop, glowBottom});
     }
 
-    /** Layered translucent glass panel with subtle top specular highlight and hairline border. */
+    /** Layered translucent glass panel with MintID-inspired directional rim highlight. */
     public static Drawable panel(Context ctx, int fillColor, int borderColor, int radiusDp) {
-        int r = dp(ctx, radiusDp);
-        GradientDrawable body = new GradientDrawable();
-        body.setColor(fillColor);
-        body.setCornerRadius(r);
-        body.setStroke(Math.max(1, dp(ctx, 1)), borderColor);
+        return new RimGlassDrawable(dp(ctx, radiusDp), fillColor, dp(ctx, 1));
+    }
 
-        GradientDrawable sheen = new GradientDrawable(
-                GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{Color.argb(12, 255, 255, 255), Color.TRANSPARENT, Color.TRANSPARENT}
-        );
-        sheen.setCornerRadius(r);
-        return new LayerDrawable(new Drawable[]{body, sheen});
+    /** Custom drawable rendering crisp dark glass with a directional specular rim (no washed-out fog). */
+    public static class RimGlassDrawable extends Drawable {
+        private final float radius;
+        private final int fillColor;
+        private final float strokeW;
+        private final Paint fillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint rimPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final RectF rect = new RectF();
+
+        public RimGlassDrawable(float radiusPx, int fillColor, float strokePx) {
+            this.radius = radiusPx;
+            this.fillColor = fillColor;
+            this.strokeW = Math.max(1f, strokePx);
+            fillPaint.setStyle(Paint.Style.FILL);
+            fillPaint.setColor(fillColor);
+            rimPaint.setStyle(Paint.Style.STROKE);
+            rimPaint.setStrokeWidth(this.strokeW);
+        }
+
+        @Override
+        public void draw(Canvas canvas) {
+            float half = strokeW / 2f;
+            rect.set(getBounds().left + half, getBounds().top + half, getBounds().right - half, getBounds().bottom - half);
+            if (rect.width() <= 0 || rect.height() <= 0) return;
+
+            canvas.drawRoundRect(rect, radius, radius, fillPaint);
+
+            // Directional specular rim: bright top-left, quiet middle, soft bottom-right catchlight
+            rimPaint.setShader(new LinearGradient(
+                    rect.left, rect.top, rect.right, rect.bottom,
+                    new int[]{
+                            Color.argb(82, 255, 255, 255),
+                            Color.argb(20, 210, 226, 255),
+                            Color.argb(14, 180, 200, 240),
+                            Color.argb(46, 255, 255, 255)
+                    },
+                    new float[]{0f, 0.35f, 0.7f, 1f},
+                    Shader.TileMode.CLAMP
+            ));
+            canvas.drawRoundRect(rect, radius, radius, rimPaint);
+            rimPaint.setShader(null);
+        }
+
+        @Override
+        public void setAlpha(int alpha) {
+            fillPaint.setAlpha(alpha);
+        }
+
+        @Override
+        public void setColorFilter(android.graphics.ColorFilter colorFilter) {
+            fillPaint.setColorFilter(colorFilter);
+        }
+
+        @Override
+        public int getOpacity() {
+            return android.graphics.PixelFormat.TRANSLUCENT;
+        }
     }
 
     /** Capsule-shaped pill background for status badges, chips, and dock indicator. */
