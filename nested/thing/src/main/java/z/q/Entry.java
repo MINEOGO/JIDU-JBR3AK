@@ -122,7 +122,6 @@ public class Entry extends AppCompatActivity {
     private LinearLayout sshQuickCard;
     private TextView sshText;
 
-    // Analytics graphs
     private Glass.BarGraphView cpuGraph;
     private Glass.BarGraphView ramGraph;
     private Glass.BarGraphView dlGraph;
@@ -165,7 +164,6 @@ public class Entry extends AppCompatActivity {
         }
     };
 
-    // Terminal tab
     private TextView sshOutput;
     private ScrollView sshScroll;
     private ObjectAnimator sshScrollAnim;
@@ -173,7 +171,6 @@ public class Entry extends AppCompatActivity {
     private TextView sshHostLabel;
     private TextView sshExecState;
 
-    // Network tab
     private LinearLayout devicesContainer;
     private TextView devicesSummary;
     private LinearLayout fwContainer;
@@ -185,20 +182,17 @@ public class Entry extends AppCompatActivity {
     private TextView netStatus;
     private final List<String[]> lastDevices = new ArrayList<>();
 
-    // Files tab
     private LinearLayout fmBreadcrumbs;
     private LinearLayout fmList;
     private TextView fmStatus;
     private String currentPath = "/";
 
-    // Settings & LED
     private View ledPreviewDot;
     private TextView ledStatusText;
     private TextView[] ledPresetChips;
     private TextView svcOutput;
     private TextView svcStatus;
 
-    // State
     private String targetHost = "192.168.31.1";
     private String sshLine = "ssh root@192.168.31.1";
     private boolean isJailbroken = false;
@@ -505,7 +499,6 @@ public class Entry extends AppCompatActivity {
         LinearLayout mainCol = new LinearLayout(this);
         mainCol.setOrientation(LinearLayout.VERTICAL);
 
-        // Minimal frosted top header
         LinearLayout header = new LinearLayout(this);
         header.setOrientation(LinearLayout.HORIZONTAL);
         header.setGravity(Gravity.CENTER_VERTICAL);
@@ -557,7 +550,6 @@ public class Entry extends AppCompatActivity {
         mainCol.addView(contentFrame, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
         rootShell.addView(mainCol, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-        // Build all 5 screens
         tabViews[TAB_HOME] = buildHomeTab();
         tabViews[TAB_TERMINAL] = buildTerminalTab();
         tabViews[TAB_NETWORK] = buildNetworkTab();
@@ -568,14 +560,12 @@ public class Entry extends AppCompatActivity {
             v.setVisibility(View.GONE);
         }
 
-        // Telegram-inspired floating frosted-glass bottom dock
         dockContainer = buildFloatingDock();
         FrameLayout.LayoutParams dockParams = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         dockParams.gravity = Gravity.BOTTOM;
         dockParams.setMargins(dp(14), 0, dp(14), dp(14));
         rootShell.addView(dockContainer, dockParams);
 
-        // Respect system bars & display cutouts
         rootShell.setOnApplyWindowInsetsListener((v, insets) -> {
             int top = insets.getSystemWindowInsetTop();
             int bot = insets.getSystemWindowInsetBottom();
@@ -693,7 +683,6 @@ public class Entry extends AppCompatActivity {
         }
     }
 
-    // ==================== HOME TAB ====================
     private View buildHomeTab() {
         ScrollView outer = new ScrollView(this);
         LinearLayout root = new LinearLayout(this);
@@ -701,7 +690,6 @@ public class Entry extends AppCompatActivity {
         root.setPadding(dp(14), dp(4), dp(14), dp(24));
         outer.addView(root);
 
-        // Hero router status panel
         LinearLayout hero = glassCard();
         LinearLayout heroTop = new LinearLayout(this);
         heroTop.setOrientation(LinearLayout.HORIZONTAL);
@@ -746,7 +734,6 @@ public class Entry extends AppCompatActivity {
         hero.addView(bootSshBtn, bsp);
         root.addView(hero);
 
-        // Quick-access row
         HorizontalScrollView qScroll = new HorizontalScrollView(this);
         qScroll.setHorizontalScrollBarEnabled(false);
         LinearLayout qRow = new LinearLayout(this);
@@ -765,7 +752,6 @@ public class Entry extends AppCompatActivity {
         qp.setMargins(0, dp(10), 0, dp(10));
         root.addView(qScroll, qp);
 
-        // Live Analytics section
         LinearLayout statsHeader = new LinearLayout(this);
         statsHeader.setOrientation(LinearLayout.HORIZONTAL);
         statsHeader.setGravity(Gravity.CENTER_VERTICAL);
@@ -775,7 +761,6 @@ public class Entry extends AppCompatActivity {
         statsHeader.addView(statsLiveLabel);
         root.addView(statsHeader);
 
-        // Time-range selector
         LinearLayout rangeRow = new LinearLayout(this);
         rangeRow.setOrientation(LinearLayout.HORIZONTAL);
         int[] windows = {12, 24, 48};
@@ -792,7 +777,6 @@ public class Entry extends AppCompatActivity {
         }
         root.addView(rangeRow);
 
-        // CPU + RAM graphs row
         LinearLayout gRow1 = new LinearLayout(this);
         gRow1.setOrientation(LinearLayout.HORIZONTAL);
         cpuGraph = new Glass.BarGraphView(this);
@@ -807,7 +791,6 @@ public class Entry extends AppCompatActivity {
         gRow1.addView(graphCard("RAM USAGE", ramReadout, ramGraph), g2p);
         root.addView(gRow1);
 
-        // Download + Upload graphs row
         LinearLayout gRow2 = new LinearLayout(this);
         gRow2.setOrientation(LinearLayout.HORIZONTAL);
         LinearLayout.LayoutParams gr2p = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -824,7 +807,6 @@ public class Entry extends AppCompatActivity {
         gRow2.addView(graphCard("UPLOAD", ulReadout, ulGraph), g4p);
         root.addView(gRow2, gr2p);
 
-        // System snapshot card
         LinearLayout sysCard = glassCard();
         LinearLayout.LayoutParams sycp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         sycp.setMargins(0, dp(8), 0, 0);
@@ -848,7 +830,6 @@ public class Entry extends AppCompatActivity {
         sysCard.addView(statsDiskBar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(10)));
         root.addView(sysCard, sycp);
 
-        // Compact Jailbreak panel
         LinearLayout jbCard = glassCard();
         LinearLayout.LayoutParams jbcp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         jbcp.setMargins(0, dp(10), 0, 0);
@@ -966,7 +947,6 @@ public class Entry extends AppCompatActivity {
         return et;
     }
 
-    // ==================== REALTIME ANALYTICS ====================
     private void checkBootSsh() {
         new Thread(() -> {
             try {
@@ -1170,7 +1150,6 @@ public class Entry extends AppCompatActivity {
         }).start();
     }
 
-    // ==================== TERMINAL TAB ====================
     private View buildTerminalTab() {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
@@ -1284,7 +1263,6 @@ public class Entry extends AppCompatActivity {
         }).start();
     }
 
-    // ==================== NETWORK TAB ====================
     private View buildNetworkTab() {
         ScrollView outer = new ScrollView(this);
         LinearLayout root = new LinearLayout(this);
@@ -1296,7 +1274,6 @@ public class Entry extends AppCompatActivity {
         netStatus.setPadding(dp(2), 0, dp(2), dp(8));
         root.addView(netStatus);
 
-        // Connected Devices
         LinearLayout devCard = glassCard();
         LinearLayout devHdr = new LinearLayout(this);
         devHdr.setOrientation(LinearLayout.HORIZONTAL);
@@ -1317,7 +1294,6 @@ public class Entry extends AppCompatActivity {
         devCard.addView(devicesContainer, dcp);
         root.addView(devCard);
 
-        // Firewall & Port Forwards
         LinearLayout fwCard = glassCard();
         LinearLayout.LayoutParams fwcp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         fwcp.setMargins(0, dp(10), 0, 0);
@@ -1350,7 +1326,6 @@ public class Entry extends AppCompatActivity {
         fwCard.addView(fwContainer, fconP);
         root.addView(fwCard, fwcp);
 
-        // Traffic Redirect
         LinearLayout rCard = glassCard();
         LinearLayout.LayoutParams rcp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         rcp.setMargins(0, dp(10), 0, 0);
@@ -1377,7 +1352,6 @@ public class Entry extends AppCompatActivity {
         rCard.addView(redirContainer, rconP);
         root.addView(rCard, rcp);
 
-        // Diagnostics
         LinearLayout diagCard = glassCard();
         LinearLayout.LayoutParams diagP = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         diagP.setMargins(0, dp(10), 0, 0);
@@ -1808,7 +1782,6 @@ public class Entry extends AppCompatActivity {
                 }).setNegativeButton("Cancel", null).show();
     }
 
-    // ==================== FILES TAB ====================
     private View buildFilesTab() {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
@@ -1987,7 +1960,6 @@ public class Entry extends AppCompatActivity {
         }).start();
     }
 
-    // ==================== SETTINGS & LED TAB ====================
     private View buildSettingsTab() {
         ScrollView outer = new ScrollView(this);
         LinearLayout root = new LinearLayout(this);
@@ -1995,7 +1967,6 @@ public class Entry extends AppCompatActivity {
         root.setPadding(dp(14), dp(4), dp(14), dp(24));
         outer.addView(root);
 
-        // LED Controller Card
         LinearLayout ledCard = glassCard();
         LinearLayout lh = new LinearLayout(this);
         lh.setOrientation(LinearLayout.HORIZONTAL);
@@ -2043,7 +2014,6 @@ public class Entry extends AppCompatActivity {
         ledCard.addView(glassBtn("Turn LED Off", Color.argb(130, 147, 0, 10), Glass.ACCENT_CORAL, Glass.TEXT_PRIMARY, () -> setLed(Color.BLACK)));
         root.addView(ledCard);
 
-        // Services & System Card
         LinearLayout svcCard = glassCard();
         LinearLayout.LayoutParams scp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         scp.setMargins(0, dp(10), 0, 0);
@@ -2096,7 +2066,6 @@ public class Entry extends AppCompatActivity {
         svcCard.addView(svcScroll, ssp);
         root.addView(svcCard, scp);
 
-        // App Preferences Card
         LinearLayout appCard = glassCard();
         LinearLayout.LayoutParams apcp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         apcp.setMargins(0, dp(10), 0, 0);
@@ -2174,7 +2143,6 @@ public class Entry extends AppCompatActivity {
                 }).setNegativeButton("Cancel", null).show();
     }
 
-    // ==================== JAILBREAK / SCREENSHOT / UPDATER ====================
     private void beginJob() {
         if (busy[0]) { logLine("[ui] already running"); return; }
         String rawUrl = urlField.getText() == null ? "" : urlField.getText().toString().trim();

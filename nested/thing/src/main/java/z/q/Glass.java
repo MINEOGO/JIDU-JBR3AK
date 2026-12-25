@@ -262,7 +262,6 @@ public final class Glass {
             float plotW = Math.max(1f, w - leftPad - rightPad);
             float plotH = Math.max(1f, h - topPad - bottomPad);
 
-            // Subtle horizontal guide lines + axis labels
             for (int i = 0; i <= 2; i++) {
                 float frac = i / 2f;
                 float y = topPad + plotH * (1f - frac);
@@ -296,11 +295,9 @@ public final class Glass {
                 float x = leftPad + i * slot + gap / 2f;
                 float y = topPad + (plotH - barH);
 
-                // Track background
                 rect.set(x, topPad, x + barW, topPad + plotH);
                 canvas.drawRoundRect(rect, rad, rad, trackPaint);
 
-                // Animated translucent bar fill
                 rect.set(x, y, x + barW, topPad + plotH);
                 barPaint.setShader(new LinearGradient(0, y, 0, topPad + plotH, topColor, botColor, Shader.TileMode.CLAMP));
                 canvas.drawRoundRect(rect, rad, rad, barPaint);
