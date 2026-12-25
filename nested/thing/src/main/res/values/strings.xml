@@ -8,4 +8,15 @@
     <string name="copy_desc">Copy SSH command</string>
     <string name="off_desc">Turn LED off</string>
     <string name="shot_desc">Take screenshot</string>
+    <string name="updates_desc">Check for updates</string>
+    <string name="update_checking">checking for updates...</string>
+    <string name="update_up_to_date">you are on the latest version</string>
+    <string name="update_found">version %s is ready</string>
+    <string name="update_downloading">downloading update...</string>
+    <string name="update_done">update downloaded, tap to install</string>
+    <string name="update_failed">update check failed :: %s</string>
+    <string name="update_install_title">Install update</string>
+    <string name="update_install_msg">A new version of airfiber jbr3ak has been downloaded. Install it now?</string>
+    <string name="update_install_now">install</string>
+    <string name="update_install_later">later</string>
 </resources>

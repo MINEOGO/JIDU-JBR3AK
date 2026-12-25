@@ -1,9 +1,13 @@
 package com.mineogo.jidutool;
 
+import android.app.AlertDialog;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.ContentValues;
 import android.content.Context;
+import android.content.Intent;
+import android.content.pm.PackageInfo;
+import android.content.pm.PackageManager;
 import android.content.res.ColorStateList;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
@@ -19,10 +23,11 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
+import android.os.Handler;
+import android.os.Looper;
 import android.provider.MediaStore;
 import android.text.InputType;
 import android.text.method.ScrollingMovementMethod;
-import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.Menu;
 import android.view.MenuItem;
@@ -32,6 +37,11 @@ import android.view.WindowManager;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
+
+import androidx.core.content.FileProvider;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
 
 import androidx.appcompat.app.AppCompatActivity;
 
@@ -201,8 +211,136 @@ public class Entry extends AppCompatActivity {
         if (item.getItemId() == R.id.shot) {
             captureShot(shellView);
             return true;
+        } else if (item.getItemId() == R.id.updates) {
+            checkForUpdates();
+            return true;
         } else {
             return super.onOptionsItemSelected(item);
+        }
+    }
+
+    private void checkForUpdates() {
+        logLine("[upd] " + getString(R.string.update_checking));
+        new Thread(() -> {
+            try {
+                URL api = new URL("https://api.github.com/repos/MINEOGO/JIDU-JBR3AK/releases/latest");
+                HttpURLConnection con = (HttpURLConnection) api.openConnection();
+                con.setRequestMethod("GET");
+                con.setRequestProperty("User-Agent", "airfiber-jbr3ak-updater");
+                con.setConnectTimeout(10000);
+                con.setReadTimeout(15000);
+                int code = con.getResponseCode();
+                if (code != 200) {
+                    new Handler(Looper.getMainLooper()).post(() -> logLine("[upd] " + String.format(Locale.ROOT, getString(R.string.update_failed), "http " + code)));
+                    return;
+                }
+                ByteArrayOutputStream buf = new ByteArrayOutputStream();
+                InputStream in = con.getInputStream();
+                byte[] chunk = new byte[4096];
+                int n;
+                while ((n = in.read(chunk)) > 0) {
+                    buf.write(chunk, 0, n);
+                }
+                in.close();
+                con.disconnect();
+                JSONObject release = new JSONObject(new String(buf.toByteArray(), StandardCharsets.UTF_8));
+                String tag = release.optString("tag_name", "");
+                String version = tag;
+                if (version.startsWith("v")) {
+                    version = version.substring(1);
+                }
+                String current = "";
+                try {
+                    PackageInfo pi = getPackageManager().getPackageInfo(getPackageName(), 0);
+                    current = pi.versionName;
+                } catch (Exception e) {
+                    current = "?";
+                }
+                String url = "";
+                JSONArray assets = release.optJSONArray("assets");
+                if (assets != null) {
+                    for (int i = 0; i < assets.length(); i = i + 1) {
+                        JSONObject a = assets.optJSONObject(i);
+                        if (a == null) {
+                            continue;
+                        }
+                        String name = a.optString("name", "");
+                        if (name.endsWith(".apk")) {
+                            url = a.optString("browser_download_url", "");
+                            break;
+                        }
+                    }
+                }
+                if (url.isEmpty()) {
+                    new Handler(Looper.getMainLooper()).post(() -> logLine("[upd] " + getString(R.string.update_failed, "no apk asset")));
+                    return;
+                }
+                if (version.equals(current)) {
+                    new Handler(Looper.getMainLooper()).post(() -> logLine("[upd] " + getString(R.string.update_up_to_date)));
+                } else {
+                    new Handler(Looper.getMainLooper()).post(() -> logLine("[upd] " + String.format(Locale.ROOT, getString(R.string.update_found), version)));
+                    downloadUpdate(url, version);
+                }
+            } catch (Exception e) {
+                new Handler(Looper.getMainLooper()).post(() -> logLine("[upd] " + String.format(Locale.ROOT, getString(R.string.update_failed), e)));
+            }
+        }).start();
+    }
+
+    private void downloadUpdate(String url, String version) {
+        new Thread(() -> {
+            try {
+                new Handler(Looper.getMainLooper()).post(() -> logLine("[upd] " + getString(R.string.update_downloading)));
+                HttpURLConnection con = (HttpURLConnection) new URL(url).openConnection();
+                con.setRequestMethod("GET");
+                con.setConnectTimeout(15000);
+                con.setReadTimeout(60000);
+                con.connect();
+                int code = con.getResponseCode();
+                if (code != 200) {
+                    new Handler(Looper.getMainLooper()).post(() -> logLine("[upd] " + String.format(Locale.ROOT, getString(R.string.update_failed), "download http " + code)));
+                    return;
+                }
+                File apk = new File(getCacheDir(), "airfiber-jbr3ak-update.apk");
+                OutputStream os = new java.io.FileOutputStream(apk);
+                InputStream in = con.getInputStream();
+                byte[] chunk = new byte[8192];
+                int n;
+                while ((n = in.read(chunk)) > 0) {
+                    os.write(chunk, 0, n);
+                }
+                in.close();
+                os.close();
+                con.disconnect();
+                new Handler(Looper.getMainLooper()).post(() -> {
+                    logLine("[upd] " + getString(R.string.update_done));
+                    promptInstall(apk);
+                });
+            } catch (Exception e) {
+                new Handler(Looper.getMainLooper()).post(() -> logLine("[upd] " + String.format(Locale.ROOT, getString(R.string.update_failed), e)));
+            }
+        }).start();
+    }
+
+    private void promptInstall(File apk) {
+        new AlertDialog.Builder(this)
+                .setTitle(getString(R.string.update_install_title))
+                .setMessage(getString(R.string.update_install_msg))
+                .setPositiveButton(getString(R.string.update_install_now), (d, w) -> installApk(apk))
+                .setNegativeButton(getString(R.string.update_install_later), null)
+                .show();
+    }
+
+    private void installApk(File apk) {
+        try {
+            Uri uri = FileProvider.getUriForFile(this, "com.mineogo.jidutool.fileprovider", apk);
+            Intent intent = new Intent(Intent.ACTION_VIEW);
+            intent.setDataAndType(uri, "application/vnd.android.package-archive");
+            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP);
+            startActivity(intent);
+        } catch (Exception e) {
+            logLine("[upd] " + String.format(Locale.ROOT, getString(R.string.update_failed), e));
         }
     }
 

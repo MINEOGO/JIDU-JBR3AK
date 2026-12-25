@@ -38,15 +38,17 @@ The three RGB channels on these boards are binary GPIO outputs. The colour wheel
 
 <img src="docs/icons/camera.svg" width="18" alt="" /> Screenshots are allowed: the window clears `FLAG_SECURE` so OS screen capture works, and the header camera button saves a PNG of the app to `Pictures/airfiber-jbr3ak` (or the app's external pictures directory on Android 8–9).
 
+<img src="docs/icons/radio.svg" width="18" alt="" /> Auto-update: the overflow **check for updates** button polls the GitHub Releases API, compares the latest tag against the installed version, downloads the APK to the app cache, and prompts to install. Installation hands off to the package installer, so the running app does not restart. Requires installing from unknown sources for this app.
+
 ## <img src="docs/icons/package.svg" width="22" alt="" /> Building with GitHub Actions
 
-The repository compiles automatically on every push to `main` and pull request, and can also be triggered manually from **Actions → build apk → Run workflow**. Every `main` push or manual run publishes a GitHub Release (`v1.4.<build>`) with the installable APK attached.
+The repository compiles automatically on every push to `main` and pull request, and can also be triggered manually from **Actions → build apk → Run workflow**. Every `main` push or manual run publishes a GitHub Release (`v1.5.<build>`) with the installable APK attached.
 
 1. `.github/workflows/build.yml` starts an `ubuntu-latest` runner.
 2. `actions/setup-java@v4` installs Temurin JDK 17.
 3. `android-actions/setup-android@v3` installs the Android command-line tools; `sdkmanager` adds `platforms;android-36` and `build-tools;36.0.0`.
 4. `./gradlew assembleDebug --no-daemon --stacktrace` resolves Gradle 8.13, Android Gradle Plugin 8.13.2, Material 1.14.0, JSch 0.2.26 and AndroidSVG 1.4 from Google Maven and Maven Central, then builds the APK with `compileSdk 36` and `targetSdk 36`.
-5. `actions/upload-artifact@v4` publishes `airfiber-jbr3ak-debug`, and `softprops/action-gh-release@v2` attaches `airfiber-jbr3ak-1.4.apk` to the run's GitHub Release. Download it from **Releases** (or the run's Artifacts section) and install on Android 8.0 through Android 16 with `adb install` or by opening the file on the phone.
+5. `actions/upload-artifact@v4` publishes `airfiber-jbr3ak-debug`, and `softprops/action-gh-release@v2` attaches `airfiber-jbr3ak-1.5.apk` to the run's GitHub Release. Download it from **Releases** (or the run's Artifacts section) and install on Android 8.0 through Android 16 with `adb install` or by opening the file on the phone.
 
 Android 16 (API 36) enforces edge-to-edge for `targetSdk 36`; the app applies system-bar insets to its root view so the controls stay clear of the status and navigation bars.
 
