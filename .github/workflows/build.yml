@@ -22,10 +22,12 @@ jobs:
         run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0"
       - name: assemble debug
         run: ./gradlew assembleDebug --no-daemon --stacktrace
+      - name: locate apk
+        run: find . -name '*.apk' -print
       - uses: actions/upload-artifact@v4
         with:
           name: jidu-control-debug
-          path: '**/app-debug.apk'
+          path: '**/*.apk'
       - name: publish release
         if: github.event_name != 'pull_request'
         uses: softprops/action-gh-release@v2
@@ -34,4 +36,4 @@ jobs:
           name: JIDU CONTROL UNIT v1.1 (build ${{ github.run_number }})
           generate_release_notes: true
           fail_on_unmatched_files: true
-          files: '**/app-debug.apk'
+          files: '**/*.apk'

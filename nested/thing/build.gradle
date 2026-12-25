@@ -19,6 +19,17 @@ android {
             minifyEnabled false
         }
     }
+    applicationVariants.all { variant ->
+        if (variant.name == 'debug') {
+            variant.outputs.all { output ->
+                output.outputFileName = "JIDU-CONTROL-${variant.versionName}.apk"
+            }
+        } else if (variant.name == 'release') {
+            variant.outputs.all { output ->
+                output.outputFileName = "JIDU-CONTROL-${variant.versionName}.apk"
+            }
+        }
+    }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
