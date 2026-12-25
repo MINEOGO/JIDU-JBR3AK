@@ -87,6 +87,7 @@ public class Entry extends AppCompatActivity {
     private static final String KEY_HOST = "jailbroken_host";
     private static final String KEY_URL = "last_url";
     private static final String KEY_VERIFIED = "last_verified";
+    private static final String KEY_LAST_TAG = "last_release_tag";
 
     private static final int TAB_MAIN = 0;
     private static final int TAB_LED = 1;
@@ -495,7 +496,14 @@ public class Entry extends AppCompatActivity {
 
     @Override
     public boolean onOptionsItemSelected(MenuItem item) {
-        if (item.getItemId() == R.id.shot) {
+        if (item.getItemId() == android.R.id.home) {
+            if (drawer.isDrawerOpen(GravityCompat.START)) {
+                drawer.closeDrawer(GravityCompat.START);
+            } else {
+                drawer.openDrawer(GravityCompat.START);
+            }
+            return true;
+        } else if (item.getItemId() == R.id.shot) {
             captureShot(shellView);
             return true;
         } else if (item.getItemId() == R.id.updates) {
@@ -503,6 +511,48 @@ public class Entry extends AppCompatActivity {
             return true;
         }
         return super.onOptionsItemSelected(item);
+    }
+
+    private static int[] parseVersion(String v) {
+        if (v == null) {
+            return new int[]{0};
+        }
+        String clean = v.trim();
+        if (clean.startsWith("v") || clean.startsWith("V")) {
+            clean = clean.substring(1);
+        }
+        String[] parts = clean.split("[^0-9]+");
+        List<Integer> nums = new ArrayList<>();
+        for (String p : parts) {
+            if (!p.isEmpty()) {
+                try {
+                    nums.add(Integer.parseInt(p));
+                } catch (NumberFormatException ignored) {
+                }
+            }
+        }
+        if (nums.isEmpty()) {
+            return new int[]{0};
+        }
+        int[] out = new int[nums.size()];
+        for (int i = 0; i < nums.size(); i++) {
+            out[i] = nums.get(i);
+        }
+        return out;
+    }
+
+    private static int compareVersions(String a, String b) {
+        int[] va = parseVersion(a);
+        int[] vb = parseVersion(b);
+        int n = Math.max(va.length, vb.length);
+        for (int i = 0; i < n; i++) {
+            int ai = i < va.length ? va[i] : 0;
+            int bi = i < vb.length ? vb[i] : 0;
+            if (ai != bi) {
+                return Integer.compare(ai, bi);
+            }
+        }
+        return 0;
     }
 
     private void checkForUpdates() {
@@ -533,6 +583,7 @@ public class Entry extends AppCompatActivity {
                 final String tag = release.optString("tag_name", "");
                 final String version = tag.startsWith("v") ? tag.substring(1) : tag;
                 final String current = installedVersion();
+                final String lastTag = prefs.getString(KEY_LAST_TAG, "");
                 String foundUrl = "";
                 JSONArray assets = release.optJSONArray("assets");
                 if (assets != null) {
@@ -548,11 +599,11 @@ public class Entry extends AppCompatActivity {
                     logLine("[upd] " + getString(R.string.update_failed, "no apk asset"));
                     return;
                 }
-                if (version.equals(current)) {
-                    logLine("[upd] " + getString(R.string.update_up_to_date));
+                if (tag.equals(lastTag) || compareVersions(version, current) <= 0) {
+                    logLine("[upd] " + getString(R.string.update_up_to_date) + " (" + tag + " vs " + current + ")");
                 } else {
                     logLine("[upd] " + String.format(Locale.ROOT, getString(R.string.update_found), version));
-                    downloadUpdate(foundUrl);
+                    downloadUpdate(foundUrl, tag);
                 }
             } catch (Exception e) {
                 logLine("[upd] " + String.format(Locale.ROOT, getString(R.string.update_failed), e));
@@ -560,7 +611,7 @@ public class Entry extends AppCompatActivity {
         }).start();
     }
 
-    private void downloadUpdate(String url) {
+    private void downloadUpdate(String url, String tag) {
         new Thread(() -> {
             try {
                 logLine("[upd] " + getString(R.string.update_downloading));
@@ -585,6 +636,7 @@ public class Entry extends AppCompatActivity {
                 in.close();
                 os.close();
                 con.disconnect();
+                prefs.edit().putString(KEY_LAST_TAG, tag).apply();
                 new Handler(Looper.getMainLooper()).post(() -> {
                     logLine("[upd] " + getString(R.string.update_done));
                     new AlertDialog.Builder(this)
@@ -646,10 +698,16 @@ public class Entry extends AppCompatActivity {
         toolbar.setBackgroundColor(COL_BG);
         toolbar.setTitle(R.string.app_name);
         toolbar.setTitleTextColor(COL_TEXT);
+        setSupportActionBar(toolbar);
         toolbar.setNavigationIcon(hamburgerIcon(COL_TEXT));
         toolbar.setNavigationContentDescription("Open menu");
-        toolbar.setNavigationOnClickListener(v -> drawer.openDrawer(GravityCompat.START));
-        setSupportActionBar(toolbar);
+        toolbar.setNavigationOnClickListener(v -> {
+            if (drawer.isDrawerOpen(GravityCompat.START)) {
+                drawer.closeDrawer(GravityCompat.START);
+            } else {
+                drawer.openDrawer(GravityCompat.START);
+            }
+        });
         shell.addView(toolbar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         contentFrame = new FrameLayout(this);
