@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<selector xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:state_pressed="true">
+        <layer-list>
+            <item>
+                <shape android:shape="rectangle">
+                    <solid android:color="#4a0c08" />
+                    <corners android:radius="12dp" />
+                </shape>
+            </item>
+            <item android:top="3dp" android:left="2dp" android:right="2dp" android:bottom="1dp">
+                <shape android:shape="rectangle">
+                    <gradient android:type="linear" android:angle="90" android:startColor="#8e1c14" android:centerColor="#b62419" android:endColor="#7c1510" />
+                    <stroke android:width="1dp" android:color="#d94a3c" />
+                    <corners android:radius="10dp" />
+                </shape>
+            </item>
+        </layer-list>
+    </item>
+    <item>
+        <layer-list>
+            <item>
+                <shape android:shape="rectangle">
+                    <solid android:color="#2b0705" />
+                    <corners android:radius="12dp" />
+                </shape>
+            </item>
+            <item android:bottom="5dp" android:left="2dp" android:right="2dp">
+                <shape android:shape="rectangle">
+                    <gradient android:type="linear" android:angle="90" android:startColor="#f05a48" android:centerColor="#cf2b1e" android:endColor="#8e1610" />
+                    <stroke android:width="1dp" android:color="#ff8a78" />
+                    <corners android:radius="10dp" />
+                </shape>
+            </item>
+            <item android:top="3dp" android:left="10dp" android:right="10dp" android:bottom="52%">
+                <shape android:shape="rectangle">
+                    <gradient android:type="linear" android:angle="90" android:startColor="#ffb9ae" android:endColor="#00000000" />
+                    <corners android:radius="6dp" />
+                </shape>
+            </item>
+        </layer-list>
+    </item>
+</selector>

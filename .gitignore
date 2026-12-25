@@ -1,0 +1,12 @@
+AGENTS.md
+METHODS.md
+termux_jidu.py
+idu-unlock/
+__pycache__/
+*.pyc
+*.apk
+*.aab
+local.properties
+.gradle/
+build/
+.DS_Store

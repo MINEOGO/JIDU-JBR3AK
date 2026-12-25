@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Steel" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@drawable/backdrop</item>
+        <item name="android:colorAccent">#d94336</item>
+        <item name="android:textColorPrimary">#e7e3d8</item>
+        <item name="android:textColorSecondary">#9c978b</item>
+        <item name="android:windowLightStatusBar">false</item>
+    </style>
+</resources>
