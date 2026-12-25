@@ -49,9 +49,9 @@ public class Lamp {
         int r = clampChannel(Color.red(q));
         int g = clampChannel(Color.green(q));
         int b = clampChannel(Color.blue(q));
-        return "echo " + r + " > /sys/class/leds/led0_r; "
-                + "echo " + g + " > /sys/class/leds/led0_g; "
-                + "echo " + b + " > /sys/class/leds/led0_b";
+        return "echo " + r + " > /sys/class/leds/led0_r/brightness; "
+                + "echo " + g + " > /sys/class/leds/led0_g/brightness; "
+                + "echo " + b + " > /sys/class/leds/led0_b/brightness";
     }
 
     private static String all(InputStream in) throws Exception {
