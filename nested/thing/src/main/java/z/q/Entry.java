@@ -1,6 +1,7 @@
 package com.mineogo.jidutool;
 
 import android.animation.ObjectAnimator;
+import android.animation.ValueAnimator;
 import android.annotation.SuppressLint;
 import android.app.AlertDialog;
 import android.content.ClipData;
@@ -157,9 +158,29 @@ public class Entry extends AppCompatActivity {
     private String currentPath = "/";
 
     // Network tools tab
+    private LinearLayout devicesContainer;
+    private TextView devicesSummary;
     private TextInputEditText netHostField;
     private TextView netOutput;
     private TextView netStatus;
+
+    // Realtime stats timer
+    private final Handler statsHandler = new Handler(Looper.getMainLooper());
+    private boolean statsPolling = false;
+    private long lastMemUsedBytes = 0;
+    private long lastMemTotalBytes = 0;
+    private int lastMemPct = 0;
+    private int lastDiskPct = 0;
+    private final Runnable statsTicker = new Runnable() {
+        @Override
+        public void run() {
+            if (!statsPolling || currentTab != TAB_STATS) {
+                return;
+            }
+            refreshStats();
+            statsHandler.postDelayed(this, 2500);
+        }
+    };
 
     // Services tab
     private TextView svcOutput;
@@ -916,8 +937,14 @@ public class Entry extends AppCompatActivity {
         }
         if (tab == TAB_FILES && fmList != null && fmList.getChildCount() == 0 && (isJailbroken || isVerified)) {
             loadDirectory(currentPath);
-        } else if (tab == TAB_STATS && statsKernelVal != null && "—".equals(statsKernelVal.getText().toString()) && (isJailbroken || isVerified)) {
-            refreshStats();
+        }
+        if (tab == TAB_STATS) {
+            startStatsPolling();
+        } else {
+            stopStatsPolling();
+        }
+        if (tab == TAB_NETWORK && devicesContainer != null && devicesContainer.getChildCount() == 0 && (isJailbroken || isVerified)) {
+            loadConnectedDevices();
         }
     }
 
@@ -1786,12 +1813,84 @@ public class Entry extends AppCompatActivity {
         return tv;
     }
 
+    private void startStatsPolling() {
+        if (statsPolling) {
+            return;
+        }
+        statsPolling = true;
+        statsHandler.removeCallbacks(statsTicker);
+        statsHandler.post(statsTicker);
+    }
+
+    private void stopStatsPolling() {
+        statsPolling = false;
+        statsHandler.removeCallbacks(statsTicker);
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        stopStatsPolling();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (currentTab == TAB_STATS) {
+            startStatsPolling();
+        }
+    }
+
+    private static String formatBytes(long bytes) {
+        if (bytes < 1024) {
+            return bytes + " B";
+        }
+        double kb = bytes / 1024.0;
+        if (kb < 1024) {
+            return String.format(Locale.ROOT, "%.1f KB", kb);
+        }
+        double mb = kb / 1024.0;
+        if (mb < 1024) {
+            return String.format(Locale.ROOT, "%.1f MB", mb);
+        }
+        double gb = mb / 1024.0;
+        if (gb < 1024) {
+            return String.format(Locale.ROOT, "%.2f GB", gb);
+        }
+        return String.format(Locale.ROOT, "%.2f TB", gb / 1024.0);
+    }
+
+    private void animateProgressBar(ProgressBar bar, int from, int to) {
+        if (bar == null) {
+            return;
+        }
+        ObjectAnimator anim = ObjectAnimator.ofInt(bar, "progress", from, to);
+        anim.setDuration(420);
+        anim.setInterpolator(new DecelerateInterpolator());
+        anim.start();
+    }
+
+    private void animateMemText(long fromUsed, long toUsed, long totalBytes, int fromPct, int toPct) {
+        ValueAnimator va = ValueAnimator.ofFloat(0f, 1f);
+        va.setDuration(420);
+        va.setInterpolator(new DecelerateInterpolator());
+        va.addUpdateListener(a -> {
+            float f = (float) a.getAnimatedValue();
+            long u = (long) (fromUsed + (toUsed - fromUsed) * f);
+            int p = (int) (fromPct + (toPct - fromPct) * f);
+            statsMemVal.setText(formatBytes(u) + " / " + formatBytes(totalBytes) + " (" + p + "%)");
+        });
+        va.start();
+    }
+
     private void refreshStats() {
         final String host = targetHost;
-        statsStatus.setText("Querying " + host + " ...");
+        if (!statsPolling) {
+            statsStatus.setText("Querying " + host + " ...");
+        }
         new Thread(() -> {
             try {
-                String cmd = "echo \"@@KERNEL@@\"; uname -sr; echo \"@@UPTIME@@\"; uptime; echo \"@@LOAD@@\"; cat /proc/loadavg; echo \"@@MEM@@\"; free -m 2>/dev/null || cat /proc/meminfo | head -n 5; echo \"@@DISK@@\"; df -h / | tail -n 1";
+                String cmd = "echo \"@@KERNEL@@\"; uname -sr; echo \"@@UPTIME@@\"; uptime; echo \"@@LOAD@@\"; cat /proc/loadavg; echo \"@@MEMINFO@@\"; grep -E '^(MemTotal|MemAvailable|MemFree|Buffers|Cached):' /proc/meminfo; echo \"@@DISK@@\"; df -h / | tail -n 1";
                 String out = Lamp.ssh(host, cmd);
                 runOnUiThread(() -> {
                     statsHostVal.setText(host);
@@ -1806,24 +1905,32 @@ public class Entry extends AppCompatActivity {
                             statsUptimeVal.setText(val);
                         } else if ("LOAD".equals(key)) {
                             statsLoadVal.setText(val);
-                        } else if ("MEM".equals(key)) {
-                            statsMemVal.setText(val.split("\n")[0]);
+                        } else if ("MEMINFO".equals(key)) {
+                            long totalKb = 0, availKb = 0, freeKb = 0, bufKb = 0, cacheKb = 0;
                             for (String ln : val.split("\n")) {
-                                if (ln.startsWith("Mem:")) {
-                                    String[] parts = ln.trim().split("\\s+");
-                                    if (parts.length >= 3) {
-                                        try {
-                                            long total = Long.parseLong(parts[1]);
-                                            long used = Long.parseLong(parts[2]);
-                                            if (total > 0) {
-                                                int pct = (int) ((used * 100) / total);
-                                                statsMemBar.setProgress(pct);
-                                                statsMemVal.setText(used + " / " + total + " MB (" + pct + "%)");
-                                            }
-                                        } catch (NumberFormatException ignored) {
-                                        }
+                                String[] p = ln.trim().split("\\s+");
+                                if (p.length >= 2) {
+                                    try {
+                                        long kb = Long.parseLong(p[1]);
+                                        if (ln.startsWith("MemTotal:")) totalKb = kb;
+                                        else if (ln.startsWith("MemAvailable:")) availKb = kb;
+                                        else if (ln.startsWith("MemFree:")) freeKb = kb;
+                                        else if (ln.startsWith("Buffers:")) bufKb = kb;
+                                        else if (ln.startsWith("Cached:")) cacheKb = kb;
+                                    } catch (NumberFormatException ignored) {
                                     }
                                 }
+                            }
+                            if (totalKb > 0) {
+                                long effectiveFreeKb = availKb > 0 ? availKb : (freeKb + bufKb + cacheKb);
+                                long usedBytes = Math.max(0, (totalKb - effectiveFreeKb) * 1024L);
+                                long totalBytes = totalKb * 1024L;
+                                int pct = (int) ((usedBytes * 100L) / totalBytes);
+                                animateMemText(lastMemUsedBytes, usedBytes, totalBytes, lastMemPct, pct);
+                                animateProgressBar(statsMemBar, lastMemPct, pct);
+                                lastMemUsedBytes = usedBytes;
+                                lastMemTotalBytes = totalBytes;
+                                lastMemPct = pct;
                             }
                         } else if ("DISK".equals(key)) {
                             statsDiskVal.setText(val);
@@ -1831,7 +1938,9 @@ public class Entry extends AppCompatActivity {
                             for (String p : parts) {
                                 if (p.endsWith("%")) {
                                     try {
-                                        statsDiskBar.setProgress(Integer.parseInt(p.replace("%", "")));
+                                        int pct = Integer.parseInt(p.replace("%", ""));
+                                        animateProgressBar(statsDiskBar, lastDiskPct, pct);
+                                        lastDiskPct = pct;
                                     } catch (NumberFormatException ignored) {
                                     }
                                 }
@@ -1839,7 +1948,7 @@ public class Entry extends AppCompatActivity {
                         }
                     }
                     String stamp = new SimpleDateFormat("HH:mm:ss", Locale.ROOT).format(new Date());
-                    statsStatus.setText("Updated at " + stamp);
+                    statsStatus.setText("Live • Updated " + stamp);
                 });
             } catch (Exception e) {
                 runOnUiThread(() -> statsStatus.setText("Error: " + e.getMessage()));
@@ -1856,11 +1965,49 @@ public class Entry extends AppCompatActivity {
         outer.addView(root);
 
         netStatus = new TextView(this);
-        netStatus.setText("Run diagnostics or query router network state over SSH");
+        netStatus.setText("Manage connected devices, block internet, or limit speeds");
         netStatus.setTextSize(12);
         netStatus.setTextColor(COL_MUTED);
         netStatus.setPadding(dp(2), 0, dp(2), dp(8));
         root.addView(netStatus);
+
+        // Connected Devices UI Card
+        MaterialCardView devCard = card();
+        LinearLayout devInner = new LinearLayout(this);
+        devInner.setOrientation(LinearLayout.VERTICAL);
+        devInner.setPadding(dp(14), dp(12), dp(14), dp(14));
+        LinearLayout devHeader = new LinearLayout(this);
+        devHeader.setOrientation(LinearLayout.HORIZONTAL);
+        devHeader.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout devTitleCol = new LinearLayout(this);
+        devTitleCol.setOrientation(LinearLayout.VERTICAL);
+        devTitleCol.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        devTitleCol.addView(label("CONNECTED DEVICES", 11, COL_ACCENT));
+        devicesSummary = new TextView(this);
+        devicesSummary.setText("Tap Refresh to scan devices");
+        devicesSummary.setTextSize(11);
+        devicesSummary.setTextColor(COL_MUTED);
+        devTitleCol.addView(devicesSummary);
+        devHeader.addView(devTitleCol);
+
+        MaterialButton refreshDev = new MaterialButton(this);
+        refreshDev.setText("Refresh");
+        refreshDev.setAllCaps(false);
+        refreshDev.setTextSize(12);
+        refreshDev.setCornerRadius(dp(10));
+        refreshDev.setBackgroundTintList(ColorStateList.valueOf(COL_SURFACE_ALT));
+        refreshDev.setTextColor(COL_TEXT);
+        refreshDev.setOnClickListener(v -> loadConnectedDevices());
+        devHeader.addView(refreshDev, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(36)));
+        devInner.addView(devHeader);
+
+        devicesContainer = new LinearLayout(this);
+        devicesContainer.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams dconP = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        dconP.setMargins(0, dp(10), 0, 0);
+        devInner.addView(devicesContainer, dconP);
+        devCard.addView(devInner);
+        root.addView(devCard);
 
         // Quick network actions
         MaterialCardView actionsCard = card();
@@ -1870,7 +2017,6 @@ public class Entry extends AppCompatActivity {
         ac.addView(label("MONITORING & DISCOVERY", 11, COL_ACCENT));
 
         ChipGroup group = new ChipGroup(this);
-        addNetChip(group, "Connected Devices", "echo '=== DHCP Leases ==='; cat /tmp/dhcp.leases 2>/dev/null || echo '(none)'; echo '\n=== ARP / Neigh ==='; ip neigh 2>/dev/null || cat /proc/net/arp");
         addNetChip(group, "Wi-Fi Info", "iwinfo 2>/dev/null || uci show wireless 2>/dev/null || echo 'iwinfo unavailable'");
         addNetChip(group, "WAN & Routes", "echo '=== Default Route ==='; ip route 2>/dev/null || route -n; echo '\n=== DNS ==='; cat /etc/resolv.conf 2>/dev/null");
         addNetChip(group, "Interfaces RX/TX", "cat /proc/net/dev");
@@ -1883,7 +2029,9 @@ public class Entry extends AppCompatActivity {
         gp.setMargins(0, dp(8), 0, 0);
         ac.addView(group, gp);
         actionsCard.addView(ac);
-        root.addView(actionsCard);
+        LinearLayout.LayoutParams acp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        acp.setMargins(0, dp(10), 0, 0);
+        root.addView(actionsCard, acp);
 
         // Ping / Traceroute / DNS tool
         MaterialCardView diagCard = card();
@@ -1953,6 +2101,193 @@ public class Entry extends AppCompatActivity {
         root.addView(outCard, ocp);
 
         return outer;
+    }
+
+    private void loadConnectedDevices() {
+        devicesSummary.setText("Scanning devices on " + targetHost + " ...");
+        final String host = targetHost;
+        new Thread(() -> {
+            try {
+                String cmd = "echo '@@LEASES@@'; cat /tmp/dhcp.leases 2>/dev/null; echo '@@BLOCKED@@'; iptables -S FORWARD 2>/dev/null | grep -i 'DROP' || true";
+                String out = Lamp.ssh(host, cmd);
+                String leasesPart = "";
+                String blockedPart = "";
+                String[] parts = out.split("@@BLOCKED@@");
+                if (parts.length > 0) {
+                    leasesPart = parts[0].replace("@@LEASES@@", "").trim();
+                }
+                if (parts.length > 1) {
+                    blockedPart = parts[1].toLowerCase(Locale.ROOT);
+                }
+                final String finalBlocked = blockedPart;
+                final List<String[]> devices = new ArrayList<>();
+                if (!leasesPart.isEmpty()) {
+                    for (String line : leasesPart.split("\n")) {
+                        String[] f = line.trim().split("\\s+");
+                        if (f.length >= 4) {
+                            String mac = f[1].toLowerCase(Locale.ROOT);
+                            String ip = f[2];
+                            String name = "*".equals(f[3]) ? "Unknown device" : f[3];
+                            boolean blocked = finalBlocked.contains(mac);
+                            devices.add(new String[]{name, ip, mac, blocked ? "1" : "0"});
+                        }
+                    }
+                }
+                runOnUiThread(() -> {
+                    devicesContainer.removeAllViews();
+                    if (devices.isEmpty()) {
+                        TextView empty = new TextView(this);
+                        empty.setText("No DHCP leases found yet.");
+                        empty.setTextSize(12);
+                        empty.setTextColor(COL_MUTED);
+                        empty.setPadding(dp(4), dp(6), dp(4), dp(6));
+                        devicesContainer.addView(empty);
+                        devicesSummary.setText("0 devices found");
+                    } else {
+                        for (String[] d : devices) {
+                            addDeviceCard(d[0], d[1], d[2], "1".equals(d[3]));
+                        }
+                        devicesSummary.setText(devices.size() + " device" + (devices.size() == 1 ? "" : "s") + " connected");
+                    }
+                });
+            } catch (Exception e) {
+                runOnUiThread(() -> devicesSummary.setText("Scan failed: " + e.getMessage()));
+            }
+        }).start();
+    }
+
+    private void addDeviceCard(String name, String ip, String mac, boolean blocked) {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setBackground(pillBg(COL_SURFACE_ALT, blocked ? COL_RED : COL_STROKE, 12));
+        box.setPadding(dp(12), dp(10), dp(12), dp(10));
+
+        LinearLayout top = new LinearLayout(this);
+        top.setOrientation(LinearLayout.HORIZONTAL);
+        top.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout info = new LinearLayout(this);
+        info.setOrientation(LinearLayout.VERTICAL);
+        info.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        TextView nameTv = new TextView(this);
+        nameTv.setText(name);
+        nameTv.setTextSize(14);
+        nameTv.setTypeface(Typeface.DEFAULT_BOLD);
+        nameTv.setTextColor(COL_TEXT);
+        info.addView(nameTv);
+        TextView subTv = new TextView(this);
+        subTv.setText(ip + "  •  " + mac);
+        subTv.setTextSize(11);
+        subTv.setTypeface(Typeface.MONOSPACE);
+        subTv.setTextColor(COL_MUTED);
+        info.addView(subTv);
+        top.addView(info);
+
+        TextView badge = new TextView(this);
+        badge.setText(blocked ? "BLOCKED" : "ONLINE");
+        badge.setTextSize(9);
+        badge.setTypeface(Typeface.DEFAULT_BOLD);
+        int bc = blocked ? COL_ACCENT : COL_GREEN;
+        badge.setTextColor(bc);
+        badge.setPadding(dp(8), dp(3), dp(8), dp(3));
+        badge.setBackground(pillBg(Color.argb(36, Color.red(bc), Color.green(bc), Color.blue(bc)), bc, 99));
+        top.addView(badge);
+        box.addView(top);
+
+        LinearLayout btnRow = new LinearLayout(this);
+        btnRow.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams brp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        brp.setMargins(0, dp(8), 0, 0);
+
+        MaterialButton blockBtn = new MaterialButton(this);
+        blockBtn.setText(blocked ? "Unblock" : "Block");
+        blockBtn.setAllCaps(false);
+        blockBtn.setTextSize(11);
+        blockBtn.setCornerRadius(dp(8));
+        blockBtn.setBackgroundTintList(ColorStateList.valueOf(blocked ? Color.parseColor("#21472A") : Color.parseColor("#54211E")));
+        blockBtn.setTextColor(COL_TEXT);
+        blockBtn.setOnClickListener(v -> toggleDeviceBlock(name, mac, blocked));
+        btnRow.addView(blockBtn, new LinearLayout.LayoutParams(0, dp(34), 1f));
+
+        MaterialButton limitBtn = new MaterialButton(this);
+        limitBtn.setText("Limit Speed");
+        limitBtn.setAllCaps(false);
+        limitBtn.setTextSize(11);
+        limitBtn.setCornerRadius(dp(8));
+        limitBtn.setBackgroundTintList(ColorStateList.valueOf(COL_SURFACE));
+        limitBtn.setTextColor(COL_TEXT);
+        limitBtn.setOnClickListener(v -> showSpeedLimitDialog(name, ip, mac));
+        LinearLayout.LayoutParams lbp = new LinearLayout.LayoutParams(0, dp(34), 1f);
+        lbp.setMargins(dp(6), 0, dp(6), 0);
+        btnRow.addView(limitBtn, lbp);
+
+        MaterialButton moreBtn = new MaterialButton(this);
+        moreBtn.setText("More");
+        moreBtn.setAllCaps(false);
+        moreBtn.setTextSize(11);
+        moreBtn.setCornerRadius(dp(8));
+        moreBtn.setBackgroundTintList(ColorStateList.valueOf(COL_SURFACE));
+        moreBtn.setTextColor(COL_TEXT);
+        moreBtn.setOnClickListener(v -> showDeviceMoreDialog(name, ip, mac));
+        btnRow.addView(moreBtn, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(34)));
+
+        box.addView(btnRow, brp);
+        LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        cp.setMargins(0, 0, 0, dp(8));
+        devicesContainer.addView(box, cp);
+    }
+
+    private void toggleDeviceBlock(String name, String mac, boolean currentlyBlocked) {
+        String safeMac = mac.replaceAll("[^0-9a-fA-F:]", "");
+        String cmd = currentlyBlocked
+                ? "iptables -D FORWARD -m mac --mac-source " + safeMac + " -j DROP 2>&1 || true"
+                : "iptables -I FORWARD 1 -m mac --mac-source " + safeMac + " -j DROP 2>&1";
+        devicesSummary.setText((currentlyBlocked ? "Unblocking " : "Blocking ") + name + " ...");
+        new Thread(() -> {
+            try {
+                Lamp.ssh(targetHost, cmd);
+                runOnUiThread(this::loadConnectedDevices);
+            } catch (Exception e) {
+                runOnUiThread(() -> devicesSummary.setText("Failed: " + e.getMessage()));
+            }
+        }).start();
+    }
+
+    private void showSpeedLimitDialog(String name, String ip, String mac) {
+        String[] labels = {"Unlimited (Remove Limit)", "1 Mbps", "5 Mbps", "10 Mbps", "25 Mbps"};
+        String[] rates = {"0", "125kb/s", "625kb/s", "1250kb/s", "3125kb/s"};
+        new AlertDialog.Builder(this)
+                .setTitle("Limit speed: " + name)
+                .setItems(labels, (d, which) -> {
+                    String safeIp = ip.replaceAll("[^0-9.]", "");
+                    String cleanup = "iptables -D FORWARD -d " + safeIp + " -m hashlimit --hashlimit-name jidu_" + safeIp.replace(".", "_") + " --hashlimit-above 1kb/s --hashlimit-mode dstip -j ACCEPT 2>/dev/null || true; "
+                            + "iptables -D FORWARD -d " + safeIp + " -j DROP 2>/dev/null || true; ";
+                    String apply = which == 0 ? "echo 'Speed limit cleared for " + safeIp + "'"
+                            : "iptables -I FORWARD 1 -d " + safeIp + " -j DROP && iptables -I FORWARD 1 -d " + safeIp + " -m hashlimit --hashlimit-name jidu_" + safeIp.replace(".", "_") + " --hashlimit-above " + rates[which] + " --hashlimit-mode dstip -j ACCEPT 2>&1 || echo 'Note: router kernel may lack hashlimit module'";
+                    runNetTool("Limit " + name + " (" + labels[which] + ")", cleanup + apply);
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private void showDeviceMoreDialog(String name, String ip, String mac) {
+        String[] items = {"Copy IP (" + ip + ")", "Copy MAC (" + mac + ")", "Ping from router"};
+        new AlertDialog.Builder(this)
+                .setTitle(name)
+                .setItems(items, (d, which) -> {
+                    ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+                    if (which == 0 && cm != null) {
+                        cm.setPrimaryClip(ClipData.newPlainText("ip", ip));
+                        netStatus.setText("Copied IP: " + ip);
+                    } else if (which == 1 && cm != null) {
+                        cm.setPrimaryClip(ClipData.newPlainText("mac", mac));
+                        netStatus.setText("Copied MAC: " + mac);
+                    } else if (which == 2) {
+                        netHostField.setText(ip);
+                        runNetTool("Ping " + ip, "ping -c 4 '" + ip.replaceAll("[^0-9.]", "") + "' 2>&1");
+                    }
+                })
+                .setNegativeButton("Close", null)
+                .show();
     }
 
     private void addNetChip(ChipGroup group, String label, String cmd) {
