@@ -1019,11 +1019,9 @@ private fun JiduApp(activity: ComponentActivity, prefs: SharedPreferences, sfFon
     val termScrollState = rememberScrollState()
     val hazeState = rememberHazeState()
 
-    val barBlurStyle = remember {
-        HazeMaterials.thin(containerColor = Color(0xFF101216)).then {
-            blurRadius(12.dp)
-            backgroundColor(Color(0xFF0A0B0E))
-        }
+    val barBlurStyle = HazeMaterials.thin(containerColor = Color(0xFF101216)).then {
+        blurRadius(12.dp)
+        backgroundColor(Color(0xFF0A0B0E))
     }
 
     var cpuText by remember { mutableStateOf("—") }
