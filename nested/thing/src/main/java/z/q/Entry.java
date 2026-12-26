@@ -738,15 +738,15 @@ public class Entry extends AppCompatActivity {
         qScroll.setHorizontalScrollBarEnabled(false);
         LinearLayout qRow = new LinearLayout(this);
         qRow.setOrientation(LinearLayout.HORIZONTAL);
-        qRow.addView(glassChip("LED Wheel", Glass.ACCENT_ICE, () -> switchTab(TAB_SETTINGS)));
+        qRow.addView(glassChipIcon("lightbulb", "LED", "#7AB8FF", Glass.TEXT_PRIMARY, () -> switchTab(TAB_SETTINGS)));
         qRow.addView(spaceX(6));
-        qRow.addView(glassChip("Devices", Glass.TEXT_PRIMARY, () -> switchTab(TAB_NETWORK)));
+        qRow.addView(glassChipIcon("wifi", "Devices", "#6EE7B7", Glass.TEXT_PRIMARY, () -> switchTab(TAB_NETWORK)));
         qRow.addView(spaceX(6));
-        qRow.addView(glassChip("Firewall", Glass.TEXT_PRIMARY, () -> switchTab(TAB_NETWORK)));
+        qRow.addView(glassChipIcon("shield-check", "Firewall", "#F87171", Glass.TEXT_PRIMARY, () -> switchTab(TAB_NETWORK)));
         qRow.addView(spaceX(6));
-        qRow.addView(glassChip("SSH Shell", Glass.TEXT_PRIMARY, () -> switchTab(TAB_TERMINAL)));
+        qRow.addView(glassChipIcon("terminal", "Shell", "#A78BFA", Glass.TEXT_PRIMARY, () -> switchTab(TAB_TERMINAL)));
         qRow.addView(spaceX(6));
-        qRow.addView(glassChip("Files", Glass.TEXT_PRIMARY, () -> switchTab(TAB_FILES)));
+        qRow.addView(glassChipIcon("package", "Files", "#FCD34D", Glass.TEXT_PRIMARY, () -> switchTab(TAB_FILES)));
         qScroll.addView(qRow);
         LinearLayout.LayoutParams qp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         qp.setMargins(0, dp(10), 0, dp(10));
@@ -810,24 +810,55 @@ public class Entry extends AppCompatActivity {
         LinearLayout sysCard = glassCard();
         LinearLayout.LayoutParams sycp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         sycp.setMargins(0, dp(8), 0, 0);
-        statsUptimeVal = txt("Uptime: —", 12, Glass.TEXT_SECONDARY, false);
-        statsLoadVal = txt("Load: —", 12, Glass.TEXT_SECONDARY, false);
-        statsDiskVal = txt("Storage (/): —", 12, Glass.TEXT_SECONDARY, false);
+        statsUptimeVal = txt("—", 14, Glass.TEXT_PRIMARY, true);
+        statsLoadVal = txt("—", 14, Glass.TEXT_PRIMARY, true);
+        statsDiskVal = txt("—", 12, Glass.TEXT_SECONDARY, true);
+        statsUptimeVal.setTypeface(Typeface.MONOSPACE);
+        statsLoadVal.setTypeface(Typeface.MONOSPACE);
+        statsDiskVal.setTypeface(Typeface.MONOSPACE);
         statsMemBar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         statsMemBar.setMax(100);
         statsMemBar.setProgressTintList(android.content.res.ColorStateList.valueOf(Glass.ACCENT_MINT));
         statsDiskBar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         statsDiskBar.setMax(100);
         statsDiskBar.setProgressTintList(android.content.res.ColorStateList.valueOf(Glass.ACCENT_AMBER));
-        sysCard.addView(sectionLabel("RESOURCE OVERVIEW", Glass.TEXT_SECONDARY));
-        statsUptimeVal.setPadding(0, dp(6), 0, dp(2));
-        sysCard.addView(statsUptimeVal);
-        sysCard.addView(statsLoadVal);
-        statsMemBar.setPadding(0, dp(6), 0, dp(2));
-        sysCard.addView(statsMemBar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(10)));
-        statsDiskVal.setPadding(0, dp(8), 0, dp(2));
-        sysCard.addView(statsDiskVal);
-        sysCard.addView(statsDiskBar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(10)));
+
+        LinearLayout metricRow = new LinearLayout(this);
+        metricRow.setOrientation(LinearLayout.HORIZONTAL);
+        metricRow.addView(visualStatTile("radio", "#7AB8FF", "UPTIME", statsUptimeVal), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        LinearLayout.LayoutParams ltp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        ltp.setMargins(dp(8), 0, 0, 0);
+        metricRow.addView(visualStatTile("cpu", "#6EE7B7", "LOAD", statsLoadVal), ltp);
+        sysCard.addView(metricRow);
+
+        LinearLayout ramRow = new LinearLayout(this);
+        ramRow.setOrientation(LinearLayout.HORIZONTAL);
+        ramRow.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams rrp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        rrp.setMargins(0, dp(10), 0, dp(4));
+        ImageView rIv = new ImageView(this);
+        rIv.setImageDrawable(svg("zap", "#6EE7B7", 14));
+        ramRow.addView(rIv, new LinearLayout.LayoutParams(dp(15), dp(15)));
+        TextView rCap = sectionLabel("RAM", Glass.TEXT_MUTED);
+        rCap.setPadding(dp(6), 0, 0, 0);
+        ramRow.addView(rCap);
+        sysCard.addView(ramRow, rrp);
+        sysCard.addView(statsMemBar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(8)));
+
+        LinearLayout dskRow = new LinearLayout(this);
+        dskRow.setOrientation(LinearLayout.HORIZONTAL);
+        dskRow.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams dkp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        dkp.setMargins(0, dp(10), 0, dp(4));
+        ImageView dIv = new ImageView(this);
+        dIv.setImageDrawable(svg("package", "#FCD34D", 14));
+        dskRow.addView(dIv, new LinearLayout.LayoutParams(dp(15), dp(15)));
+        TextView dCap = sectionLabel("STORAGE", Glass.TEXT_MUTED);
+        dCap.setPadding(dp(6), 0, 0, 0);
+        dskRow.addView(dCap, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        dskRow.addView(statsDiskVal);
+        sysCard.addView(dskRow, dkp);
+        sysCard.addView(statsDiskBar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(8)));
         root.addView(sysCard, sycp);
 
         LinearLayout jbCard = glassCard();
@@ -897,6 +928,42 @@ public class Entry extends AppCompatActivity {
 
         root.addView(jbCard, jbcp);
         return outer;
+    }
+
+    private TextView glassChipIcon(String iconName, String text, String iconHex, int textColor, Runnable action) {
+        TextView c = txt(text, 11, textColor, true);
+        c.setSingleLine(true);
+        c.setGravity(Gravity.CENTER_VERTICAL);
+        c.setCompoundDrawablesWithIntrinsicBounds(svg(iconName, iconHex, 14), null, null, null);
+        c.setCompoundDrawablePadding(dp(6));
+        c.setPadding(dp(11), dp(7), dp(12), dp(7));
+        c.setBackground(Glass.pill(this, Glass.GLASS_FILL_SUBTLE, Glass.GLASS_BORDER, 99));
+        c.setClickable(true);
+        c.setFocusable(true);
+        Glass.attachPressScale(c);
+        c.setOnClickListener(v -> action.run());
+        return c;
+    }
+
+    private LinearLayout visualStatTile(String iconName, String iconHex, String caption, TextView valueView) {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setBackground(Glass.pill(this, Glass.GLASS_FILL_SUBTLE, Glass.GLASS_BORDER, 16));
+        box.setPadding(dp(12), dp(10), dp(12), dp(10));
+        LinearLayout top = new LinearLayout(this);
+        top.setOrientation(LinearLayout.HORIZONTAL);
+        top.setGravity(Gravity.CENTER_VERTICAL);
+        ImageView iv = new ImageView(this);
+        iv.setImageDrawable(svg(iconName, iconHex, 14));
+        iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        top.addView(iv, new LinearLayout.LayoutParams(dp(15), dp(15)));
+        TextView cap = sectionLabel(caption, Glass.TEXT_MUTED);
+        cap.setPadding(dp(6), 0, 0, 0);
+        top.addView(cap);
+        box.addView(top);
+        valueView.setPadding(0, dp(4), 0, 0);
+        box.addView(valueView);
+        return box;
     }
 
     private LinearLayout miniMeta(String label, String value) {
@@ -1124,12 +1191,26 @@ public class Entry extends AppCompatActivity {
                             prevTxBytes = tx;
                             prevNetTimeMs = nowMs;
                         } else if ("UP".equals(key)) {
-                            statsUptimeVal.setText("Uptime: " + val.trim());
+                            String up = val.trim();
+                            int idx = up.indexOf("up ");
+                            if (idx >= 0) {
+                                String after = up.substring(idx + 3);
+                                int comma = after.indexOf(',');
+                                statsUptimeVal.setText(comma > 0 ? after.substring(0, comma).trim() : after.trim());
+                            } else {
+                                statsUptimeVal.setText(up);
+                            }
                         } else if ("LOAD".equals(key)) {
-                            statsLoadVal.setText("Load: " + val.trim());
+                            String[] lp = val.trim().split("\\s+");
+                            statsLoadVal.setText(lp.length > 0 ? lp[0] : val.trim());
                         } else if ("DISK".equals(key)) {
-                            statsDiskVal.setText("Storage (/): " + val.trim());
-                            for (String p : val.trim().split("\\s+")) {
+                            String[] parts = val.trim().split("\\s+");
+                            if (parts.length >= 5) {
+                                statsDiskVal.setText(parts[2] + " / " + parts[1] + " (" + parts[4] + ")");
+                            } else {
+                                statsDiskVal.setText(val.trim());
+                            }
+                            for (String p : parts) {
                                 if (p.endsWith("%")) {
                                     try {
                                         int dp = Integer.parseInt(p.replace("%", ""));
