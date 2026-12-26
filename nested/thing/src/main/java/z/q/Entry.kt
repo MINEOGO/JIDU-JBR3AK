@@ -211,6 +211,7 @@ private fun saveShot(ctx: Context, view: View, log: (String) -> Unit) {
     }
 }
 
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 private fun JiduLiquidGlassApp(activity: ComponentActivity, prefs: SharedPreferences) {
     val rootView = LocalView.current
