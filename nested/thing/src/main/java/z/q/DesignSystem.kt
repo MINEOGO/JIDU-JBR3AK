@@ -6,14 +6,11 @@ import android.provider.Settings
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.AnimationSpec
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
@@ -83,14 +80,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathMeasure
 import androidx.compose.ui.graphics.SolidColor
@@ -98,9 +98,15 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.layer.GraphicsLayer
+import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.graphics.layer.rememberGraphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.TextStyle
@@ -122,11 +128,11 @@ object ThemeTokens {
     val Surface1 = Color(0xFF101218)
     val Surface2 = Color(0xFF161922)
     val Surface3 = Color(0xFF1E222E)
-    val SurfaceElevated = Color(0xFF1A1E29)
+    val SurfaceElevated = Color(0xD8141720)
     val ConsoleSurface = Color(0xFF090B10)
     val BorderHair = Color(0x18FFFFFF)
     val BorderStrong = Color(0x2EFFFFFF)
-    val RimTop = Color(0x34FFFFFF)
+    val RimTop = Color(0x32FFFFFF)
     val RimBottom = Color(0x0EFFFFFF)
     val FiberBlue = Color(0xFF2F81F7)
     val SignalCyan = Color(0xFF38BDF8)
@@ -147,10 +153,14 @@ object ThemeTokens {
 object MotionSystem {
     var reducedMotion: Boolean = false
     var motionBlurEnabled: Boolean = Build.VERSION.SDK_INT >= 31
-    var maxBlurDp: Float = 8f
+    var backdropBlurEnabled: Boolean = Build.VERSION.SDK_INT >= 31
+    var maxBlurDp: Float = 7f
+    var deviceBlurScale: Float = 1f
+    private var slowFrameStreak: Int = 0
+    private var fastFrameStreak: Int = 0
 
-    const val FastMs = 160
-    const val MediumMs = 260
+    const val FastMs = 150
+    const val MediumMs = 240
 
     fun syncPreferences(ctx: Context) {
         val scale = try {
@@ -160,39 +170,61 @@ object MotionSystem {
         }
         reducedMotion = scale <= 0f
         motionBlurEnabled = Build.VERSION.SDK_INT >= 31 && !reducedMotion
+        backdropBlurEnabled = Build.VERSION.SDK_INT >= 31 && !reducedMotion
+    }
+
+    fun recordFrameDurationMs(dtMs: Float) {
+        if (dtMs > 28f) {
+            slowFrameStreak += 1
+            fastFrameStreak = 0
+            if (slowFrameStreak >= 8) {
+                deviceBlurScale = (deviceBlurScale - 0.25f).coerceAtLeast(0f)
+                if (deviceBlurScale == 0f) motionBlurEnabled = false
+                slowFrameStreak = 0
+            }
+        } else if (dtMs in 2f..18f) {
+            fastFrameStreak += 1
+            slowFrameStreak = 0
+            if (fastFrameStreak >= 45 && deviceBlurScale < 1f && Build.VERSION.SDK_INT >= 31 && !reducedMotion) {
+                deviceBlurScale = (deviceBlurScale + 0.25f).coerceAtMost(1f)
+                motionBlurEnabled = true
+                fastFrameStreak = 0
+            }
+        }
     }
 
     fun <T> snappySpring(): FiniteAnimationSpec<T> = if (reducedMotion) {
         tween(1)
     } else {
-        spring(dampingRatio = 0.78f, stiffness = 500f)
+        spring(dampingRatio = 0.78f, stiffness = 520f)
     }
 
     fun <T> spatialSpring(): FiniteAnimationSpec<T> = if (reducedMotion) {
         tween(1)
     } else {
-        spring(dampingRatio = 0.84f, stiffness = 420f)
+        spring(dampingRatio = 0.85f, stiffness = 440f)
     }
 
     fun <T> bouncySpring(): FiniteAnimationSpec<T> = if (reducedMotion) {
         tween(1)
     } else {
-        spring(dampingRatio = 0.66f, stiffness = 440f)
+        spring(dampingRatio = 0.68f, stiffness = 460f)
     }
 }
 
 fun Modifier.directionalMotionBlur(
-    velocityX: Float = 0f,
-    velocityY: Float = 0f,
+    velocityXProvider: () -> Float = { 0f },
+    velocityYProvider: () -> Float = { 0f },
     maxDp: Float = MotionSystem.maxBlurDp
 ): Modifier = graphicsLayer {
-    if (!MotionSystem.motionBlurEnabled || MotionSystem.reducedMotion) {
+    if (!MotionSystem.motionBlurEnabled || MotionSystem.reducedMotion || MotionSystem.deviceBlurScale <= 0.05f) {
         renderEffect = null
         return@graphicsLayer
     }
-    val rx = (abs(velocityX) * maxDp).coerceIn(0f, maxDp).dp.toPx()
-    val ry = (abs(velocityY) * maxDp).coerceIn(0f, maxDp).dp.toPx()
-    renderEffect = if (Build.VERSION.SDK_INT >= 31 && (rx > 0.75f || ry > 0.75f)) {
+    val effMax = maxDp * MotionSystem.deviceBlurScale
+    val rx = (abs(velocityXProvider()) * effMax).coerceIn(0f, effMax).dp.toPx()
+    val ry = (abs(velocityYProvider()) * effMax).coerceIn(0f, effMax).dp.toPx()
+    renderEffect = if (Build.VERSION.SDK_INT >= 31 && (rx > 0.8f || ry > 0.8f)) {
         BlurEffect(
             radiusX = rx.coerceAtLeast(0.01f),
             radiusY = ry.coerceAtLeast(0.01f),
@@ -220,7 +252,7 @@ fun JiduSectionCard(
     val enter = remember { Animatable(if (MotionSystem.reducedMotion) 1f else 0f) }
     LaunchedEffect(Unit) {
         if (!MotionSystem.reducedMotion) {
-            delay((index.coerceAtMost(5) * 40L))
+            delay((index.coerceAtMost(4) * 32L))
             enter.animateTo(1f, MotionSystem.spatialSpring())
         }
     }
@@ -236,16 +268,14 @@ fun JiduSectionCard(
             .fillMaxWidth()
             .graphicsLayer {
                 alpha = enter.value
-                translationY = (1f - enter.value) * 18.dp.toPx()
-                val sc = 0.985f + enter.value * 0.015f
+                translationY = (1f - enter.value) * 14.dp.toPx()
+                val sc = 0.988f + enter.value * 0.012f
                 scaleX = sc
                 scaleY = sc
             }
-            .shadow(8.dp, RoundedCornerShape(ThemeTokens.RadiusLg), ambientColor = Color.Black, spotColor = Color.Black)
             .clip(RoundedCornerShape(ThemeTokens.RadiusLg))
             .background(ThemeTokens.Surface1)
             .border(0.8.dp, ThemeTokens.BorderHair, RoundedCornerShape(ThemeTokens.RadiusLg))
-            .animateContentSize(MotionSystem.spatialSpring())
             .padding(pad),
         verticalArrangement = Arrangement.spacedBy(gap)
     ) {
@@ -297,8 +327,8 @@ fun JiduSectionCard(
         }
         AnimatedVisibility(
             visible = expanded,
-            enter = expandVertically(MotionSystem.spatialSpring()) + fadeIn(tween(180)),
-            exit = shrinkVertically(MotionSystem.spatialSpring()) + fadeOut(tween(140))
+            enter = expandVertically(MotionSystem.spatialSpring()) + fadeIn(tween(160)),
+            exit = shrinkVertically(MotionSystem.spatialSpring()) + fadeOut(tween(120))
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(gap)) {
                 content()
@@ -361,7 +391,6 @@ fun InteractiveRowCard(
                     )
                 } else Modifier
             )
-            .animateContentSize(MotionSystem.spatialSpring())
             .padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
         content = content
@@ -397,15 +426,16 @@ fun JiduPrimaryButton(
         blue = (bgTop.blue * 0.78f).coerceIn(0f, 1f),
         alpha = bgTop.alpha
     )
+    val gradBrush = remember(bgTop, bgBot) { Brush.verticalGradient(listOf(bgTop, bgBot)) }
+    val rimBrush = remember { Brush.verticalGradient(listOf(Color(0x45FFFFFF), Color(0x14000000))) }
     Box(
         modifier = modifier
             .graphicsLayer { scaleX = scale; scaleY = scale }
             .fillMaxWidth()
             .height(ThemeTokens.HeightButton)
-            .shadow(if (enabled) 6.dp else 0.dp, RoundedCornerShape(12.dp), ambientColor = color.copy(alpha = 0.25f))
             .clip(RoundedCornerShape(12.dp))
-            .background(Brush.verticalGradient(listOf(bgTop, bgBot)))
-            .border(0.8.dp, Brush.verticalGradient(listOf(Color(0x45FFFFFF), Color(0x14000000))), RoundedCornerShape(12.dp))
+            .background(gradBrush)
+            .border(0.8.dp, rimBrush, RoundedCornerShape(12.dp))
             .clickable(
                 enabled = enabled && !busy,
                 interactionSource = src,
@@ -533,10 +563,7 @@ fun JiduActionTile(
         animationSpec = MotionSystem.bouncySpring(),
         label = "tileS"
     )
-    val bg = when {
-        danger -> ThemeTokens.SystemRed.copy(alpha = 0.13f)
-        else -> ThemeTokens.Surface2
-    }
+    val bg = if (danger) ThemeTokens.SystemRed.copy(alpha = 0.13f) else ThemeTokens.Surface2
     val rim = if (danger) ThemeTokens.SystemRed.copy(alpha = 0.36f) else ThemeTokens.BorderHair
     Row(
         modifier = modifier
@@ -603,13 +630,16 @@ fun JiduIconButton(
         animationSpec = MotionSystem.bouncySpring(),
         label = "ibS"
     )
-    val inf = rememberInfiniteTransition(label = "ibInf")
-    val spinDeg by inf.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(tween(900, easing = LinearEasing)),
-        label = "ibDeg"
-    )
+    val spinDeg = if (spinning && !MotionSystem.reducedMotion) {
+        val inf = rememberInfiniteTransition(label = "ibInf")
+        val deg by inf.animateFloat(
+            initialValue = 0f,
+            targetValue = 360f,
+            animationSpec = infiniteRepeatable(tween(900, easing = LinearEasing)),
+            label = "ibDeg"
+        )
+        deg
+    } else 0f
     Box(
         modifier = Modifier
             .graphicsLayer { scaleX = scale; scaleY = scale }
@@ -634,7 +664,7 @@ fun JiduIconButton(
                 tint = if (enabled) tint else ThemeTokens.InkDim,
                 modifier = Modifier
                     .size(17.dp)
-                    .graphicsLayer { rotationZ = if (spinning && !MotionSystem.reducedMotion) spinDeg else 0f }
+                    .graphicsLayer { rotationZ = spinDeg }
             )
         }
     }
@@ -787,7 +817,7 @@ fun JiduSlider(
     modifier: Modifier = Modifier
 ) {
     val v = value.coerceIn(0f, 1f)
-    val animV by animateFloatAsState(v, tween(80), label = "slV")
+    val animV by animateFloatAsState(v, tween(70), label = "slV")
     BoxWithConstraints(
         modifier = modifier
             .fillMaxWidth()
@@ -819,7 +849,6 @@ fun JiduSlider(
             modifier = Modifier
                 .offset(x = ((maxWidth - 20.dp) * animV))
                 .size(20.dp)
-                .shadow(4.dp, CircleShape)
                 .clip(CircleShape)
                 .background(Color.White)
                 .border(2.dp, accent, CircleShape)
@@ -905,7 +934,7 @@ fun JiduStatusBadge(
     AnimatedContent(
         targetState = label to color,
         transitionSpec = {
-            (scaleIn(initialScale = 0.88f) + fadeIn(tween(180))) togetherWith (scaleOut(targetScale = 0.88f) + fadeOut(tween(140)))
+            (scaleIn(initialScale = 0.88f) + fadeIn(tween(160))) togetherWith (scaleOut(targetScale = 0.88f) + fadeOut(tween(120)))
         },
         label = "badge"
     ) { (txt, col) ->
@@ -934,21 +963,21 @@ fun JiduStatusBadge(
 
 @Composable
 fun PulseStatusDot(color: Color, active: Boolean) {
-    val inf = rememberInfiniteTransition(label = "pDot")
-    val ring by inf.animateFloat(
-        initialValue = 1f,
-        targetValue = 2.3f,
-        animationSpec = infiniteRepeatable(tween(1500, easing = FastOutSlowInEasing)),
-        label = "pR"
-    )
-    val ringAlpha by inf.animateFloat(
-        initialValue = 0.55f,
-        targetValue = 0f,
-        animationSpec = infiniteRepeatable(tween(1500, easing = FastOutSlowInEasing)),
-        label = "pA"
-    )
     Box(modifier = Modifier.size(13.dp), contentAlignment = Alignment.Center) {
         if (active && !MotionSystem.reducedMotion) {
+            val inf = rememberInfiniteTransition(label = "pDot")
+            val ring by inf.animateFloat(
+                initialValue = 1f,
+                targetValue = 2.3f,
+                animationSpec = infiniteRepeatable(tween(1500, easing = FastOutSlowInEasing)),
+                label = "pR"
+            )
+            val ringAlpha by inf.animateFloat(
+                initialValue = 0.55f,
+                targetValue = 0f,
+                animationSpec = infiniteRepeatable(tween(1500, easing = FastOutSlowInEasing)),
+                label = "pA"
+            )
             Box(
                 modifier = Modifier
                     .size(7.dp)
@@ -971,7 +1000,7 @@ fun SuccessCheckStroke(color: Color = ThemeTokens.RootGreen, modifier: Modifier 
     val progress = remember { Animatable(if (MotionSystem.reducedMotion) 1f else 0f) }
     LaunchedEffect(Unit) {
         if (!MotionSystem.reducedMotion) {
-            progress.animateTo(1f, tween(320, easing = FastOutSlowInEasing))
+            progress.animateTo(1f, tween(300, easing = FastOutSlowInEasing))
         }
     }
     Canvas(modifier = modifier) {
@@ -996,13 +1025,16 @@ fun SuccessCheckStroke(color: Color = ThemeTokens.RootGreen, modifier: Modifier 
 
 @Composable
 fun ShimmerPlaceholder(height: Dp = 16.dp, widthFraction: Float = 1f) {
-    val inf = rememberInfiniteTransition(label = "shim")
-    val shift by inf.animateFloat(
-        initialValue = -0.5f,
-        targetValue = 1.5f,
-        animationSpec = infiniteRepeatable(tween(1100, easing = LinearEasing)),
-        label = "shimX"
-    )
+    val shift = if (MotionSystem.reducedMotion) 0f else {
+        val inf = rememberInfiniteTransition(label = "shim")
+        val s by inf.animateFloat(
+            initialValue = -0.5f,
+            targetValue = 1.5f,
+            animationSpec = infiniteRepeatable(tween(1100, easing = LinearEasing)),
+            label = "shimX"
+        )
+        s
+    }
     Canvas(
         modifier = Modifier
             .fillMaxWidth(widthFraction)
@@ -1056,13 +1088,16 @@ fun JiduEmptyState(
     actionLabel: String? = null,
     onAction: (() -> Unit)? = null
 ) {
-    val bobInf = rememberInfiniteTransition(label = "emptyBob")
-    val bobY by bobInf.animateFloat(
-        initialValue = -2f,
-        targetValue = 2f,
-        animationSpec = infiniteRepeatable(tween(1800, easing = FastOutSlowInEasing), RepeatMode.Reverse),
-        label = "emptyY"
-    )
+    val bobY = if (MotionSystem.reducedMotion) 0f else {
+        val bobInf = rememberInfiniteTransition(label = "emptyBob")
+        val y by bobInf.animateFloat(
+            initialValue = -2f,
+            targetValue = 2f,
+            animationSpec = infiniteRepeatable(tween(1800, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+            label = "emptyY"
+        )
+        y
+    }
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -1073,7 +1108,7 @@ fun JiduEmptyState(
         Box(
             modifier = Modifier
                 .size(46.dp)
-                .graphicsLayer { translationY = if (MotionSystem.reducedMotion) 0f else bobY.dp.toPx() }
+                .graphicsLayer { translationY = bobY.dp.toPx() }
                 .clip(RoundedCornerShape(14.dp))
                 .background(ThemeTokens.Surface2)
                 .border(0.8.dp, ThemeTokens.BorderHair, RoundedCornerShape(14.dp)),
@@ -1121,97 +1156,165 @@ fun LiveAreaChart(
     isLive: Boolean = true,
     modifier: Modifier = Modifier
 ) {
-    val reveal = remember { Animatable(if (MotionSystem.reducedMotion) 1f else 0f) }
-    LaunchedEffect(Unit) {
-        if (!MotionSystem.reducedMotion) {
-            reveal.animateTo(1f, tween(450, easing = FastOutSlowInEasing))
-        }
-    }
-    val pulseInf = rememberInfiniteTransition(label = "epInf")
-    val pulseR by pulseInf.animateFloat(
-        initialValue = 1f,
-        targetValue = 2.2f,
-        animationSpec = infiniteRepeatable(tween(1300, easing = FastOutSlowInEasing)),
-        label = "epR"
-    )
-    val pulseA by pulseInf.animateFloat(
-        initialValue = 0.55f,
-        targetValue = 0f,
-        animationSpec = infiniteRepeatable(tween(1300, easing = FastOutSlowInEasing)),
-        label = "epA"
-    )
-    val padded = remember(points.size, points.lastOrNull()) {
-        val count = 18
-        if (points.size >= count) points.takeLast(count)
-        else List(count - points.size) { 0f } + points
-    }
-    Canvas(modifier = modifier) {
-        val w = size.width
-        val h = size.height
-        val topPad = 4.dp.toPx()
-        val usableH = (h - topPad * 2f).coerceAtLeast(4f)
-        for (g in 1..2) {
-            val gy = topPad + usableH * (g / 3f)
-            drawLine(
-                color = Color(0x10FFFFFF),
-                start = Offset(0f, gy),
-                end = Offset(w, gy),
-                strokeWidth = 0.8.dp.toPx()
-            )
-        }
-        val n = padded.size
-        if (n < 2) return@Canvas
-        val stepX = w / (n - 1).toFloat()
-        val visCount = ((n - 1) * reveal.value).toInt().coerceIn(1, n - 1)
-        val linePath = Path()
-        val fillPath = Path()
-        var lastPt = Offset(0f, topPad + usableH)
-        for (i in 0..visCount) {
-            val v = padded[i].coerceIn(0f, 1f)
-            val x = i * stepX
-            val y = topPad + usableH * (1f - v)
-            val pt = Offset(x, y)
-            if (i == 0) {
-                linePath.moveTo(x, y)
-                fillPath.moveTo(x, h)
-                fillPath.lineTo(x, y)
-            } else {
-                val midX = (lastPt.x + x) * 0.5f
-                linePath.cubicTo(midX, lastPt.y, midX, y, x, y)
-                fillPath.cubicTo(midX, lastPt.y, midX, y, x, y)
+    val linePath = remember { Path() }
+    val fillPath = remember { Path() }
+    val strokeStyle = remember { Stroke(width = 0f, cap = StrokeCap.Round, join = StrokeJoin.Round) }
+    val hasPoints = points.isNotEmpty()
+    val lastVal = points.lastOrNull()?.coerceIn(0f, 1f) ?: 0f
+
+    Box(modifier = modifier) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .drawWithCache {
+                    val w = size.width
+                    val h = size.height
+                    val topPad = 4.dp.toPx()
+                    val usableH = (h - topPad * 2f).coerceAtLeast(4f)
+                    val count = 18
+                    val stepX = w / (count - 1).toFloat()
+                    val startSlot = (count - points.size).coerceAtLeast(0)
+                    val grad = Brush.verticalGradient(listOf(accent.copy(alpha = 0.26f), accent.copy(alpha = 0.01f)))
+                    val stroke = Stroke(width = 2.dp.toPx(), cap = strokeStyle.cap, join = strokeStyle.join)
+
+                    linePath.reset()
+                    fillPath.reset()
+                    var prevX = 0f
+                    var prevY = topPad + usableH
+                    for (i in 0 until count) {
+                        val v = if (i >= startSlot && (i - startSlot) < points.size) points[i - startSlot].coerceIn(0f, 1f) else 0f
+                        val x = i * stepX
+                        val y = topPad + usableH * (1f - v)
+                        if (i == 0) {
+                            linePath.moveTo(x, y)
+                            fillPath.moveTo(x, h)
+                            fillPath.lineTo(x, y)
+                        } else {
+                            val midX = (prevX + x) * 0.5f
+                            linePath.cubicTo(midX, prevY, midX, y, x, y)
+                            fillPath.cubicTo(midX, prevY, midX, y, x, y)
+                        }
+                        prevX = x
+                        prevY = y
+                    }
+                    fillPath.lineTo(prevX, h)
+                    fillPath.close()
+
+                    val g1 = topPad + usableH * 0.33f
+                    val g2 = topPad + usableH * 0.66f
+                    val gridStroke = 0.8.dp.toPx()
+                    val gridCol = Color(0x10FFFFFF)
+
+                    onDrawBehind {
+                        drawLine(gridCol, Offset(0f, g1), Offset(w, g1), gridStroke)
+                        drawLine(gridCol, Offset(0f, g2), Offset(w, g2), gridStroke)
+                        drawPath(fillPath, grad)
+                        drawPath(linePath, accent, style = stroke)
+                    }
+                }
+        )
+        if (hasPoints) {
+            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                val topPad = 4.dp
+                val usableH = (maxHeight - topPad * 2).coerceAtLeast(4.dp)
+                val endY = topPad + usableH * (1f - lastVal)
+                if (isLive && !MotionSystem.reducedMotion) {
+                    val pulseInf = rememberInfiniteTransition(label = "epInf")
+                    val pulseR by pulseInf.animateFloat(
+                        initialValue = 1f,
+                        targetValue = 2.2f,
+                        animationSpec = infiniteRepeatable(tween(1300, easing = FastOutSlowInEasing)),
+                        label = "epR"
+                    )
+                    val pulseA by pulseInf.animateFloat(
+                        initialValue = 0.55f,
+                        targetValue = 0f,
+                        animationSpec = infiniteRepeatable(tween(1300, easing = FastOutSlowInEasing)),
+                        label = "epA"
+                    )
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .offset(x = 3.dp, y = endY - 4.5.dp)
+                            .size(9.dp)
+                            .graphicsLayer { scaleX = pulseR; scaleY = pulseR; alpha = pulseA }
+                            .clip(CircleShape)
+                            .background(accent)
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .offset(x = 2.dp, y = endY - 3.dp)
+                        .size(6.dp)
+                        .clip(CircleShape)
+                        .background(Color.White)
+                        .border(1.5.dp, accent, CircleShape)
+                )
             }
-            lastPt = pt
         }
-        fillPath.lineTo(lastPt.x, h)
-        fillPath.close()
-        drawPath(
-            path = fillPath,
-            brush = Brush.verticalGradient(listOf(accent.copy(alpha = 0.28f), accent.copy(alpha = 0.01f)))
+    }
+}
+
+@Composable
+fun TopAtmosphericEdge(
+    topInset: Dp,
+    contentLayer: GraphicsLayer,
+    modifier: Modifier = Modifier
+) {
+    val edgeBlurLayer = rememberGraphicsLayer()
+    val blurRadiusPx = with(LocalDensity.current) { (6.5f * MotionSystem.deviceBlurScale).dp.toPx() }
+    val blurEffect = remember(blurRadiusPx) {
+        if (Build.VERSION.SDK_INT >= 31 && blurRadiusPx > 0.5f) {
+            BlurEffect(blurRadiusPx, blurRadiusPx, TileMode.Clamp)
+        } else null
+    }
+
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(topInset + 64.dp)
+            .clipToBounds()
+    ) {
+        if (MotionSystem.backdropBlurEnabled && blurEffect != null) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                    .drawWithCache {
+                        val maskBrush = Brush.verticalGradient(
+                            0f to Color.Black,
+                            0.38f to Color(0xCC000000),
+                            0.74f to Color(0x45000000),
+                            1f to Color.Transparent
+                        )
+                        onDrawWithContent {
+                            if (size.width >= 1f && size.height >= 1f) {
+                                edgeBlurLayer.renderEffect = blurEffect
+                                edgeBlurLayer.record {
+                                    drawLayer(contentLayer)
+                                }
+                                drawLayer(edgeBlurLayer)
+                                drawRect(brush = maskBrush, blendMode = BlendMode.DstIn)
+                            }
+                        }
+                    }
+            )
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .drawWithCache {
+                    val scrim = Brush.verticalGradient(
+                        0f to ThemeTokens.BgRoot.copy(alpha = 0.92f),
+                        0.45f to ThemeTokens.BgRoot.copy(alpha = 0.62f),
+                        1f to Color.Transparent
+                    )
+                    onDrawBehind {
+                        drawRect(scrim)
+                    }
+                }
         )
-        drawPath(
-            path = linePath,
-            color = accent,
-            style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
-        )
-        if (isLive && points.isNotEmpty() && !MotionSystem.reducedMotion) {
-            drawCircle(
-                color = accent.copy(alpha = pulseA),
-                radius = 4.5.dp.toPx() * pulseR,
-                center = lastPt
-            )
-        }
-        if (points.isNotEmpty()) {
-            drawCircle(
-                color = Color.White,
-                radius = 3.2.dp.toPx(),
-                center = lastPt
-            )
-            drawCircle(
-                color = accent,
-                radius = 2.2.dp.toPx(),
-                center = lastPt
-            )
-        }
     }
 }
 
@@ -1219,14 +1322,23 @@ fun LiveAreaChart(
 fun FloatingDockBar(
     icons: List<ImageVector>,
     currentPage: Int,
-    pageFraction: Float,
+    pageFractionProvider: () -> Float,
+    dragVelocityProvider: () -> Float,
     visible: Boolean,
-    dragVelocity: Float,
     reselectTick: Pair<Int, Int>,
+    contentLayer: GraphicsLayer,
     onSelect: (Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val haptic = LocalHapticFeedback.current
+    val dockBlurLayer = rememberGraphicsLayer()
+    val dockPos = remember { FloatArray(2) }
+    val dockBlurPx = with(LocalDensity.current) { (9f * MotionSystem.deviceBlurScale).dp.toPx() }
+    val dockBlurEffect = remember(dockBlurPx) {
+        if (Build.VERSION.SDK_INT >= 31 && dockBlurPx > 0.5f) {
+            BlurEffect(dockBlurPx, dockBlurPx, TileMode.Clamp)
+        } else null
+    }
     val dockY by animateFloatAsState(
         targetValue = if (visible) 0f else 110f,
         animationSpec = MotionSystem.spatialSpring(),
@@ -1241,7 +1353,7 @@ fun FloatingDockBar(
     LaunchedEffect(reselectTick) {
         if (reselectTick.first >= 0 && !MotionSystem.reducedMotion) {
             pulseScale.snapTo(1f)
-            pulseScale.animateTo(1.24f, spring(dampingRatio = 0.55f, stiffness = 620f))
+            pulseScale.animateTo(1.22f, spring(dampingRatio = 0.55f, stiffness = 620f))
             pulseScale.animateTo(1f, MotionSystem.bouncySpring())
         }
     }
@@ -1261,9 +1373,26 @@ fun FloatingDockBar(
                 .widthIn(max = 390.dp)
                 .fillMaxWidth()
                 .height(58.dp)
-                .shadow(16.dp, RoundedCornerShape(ThemeTokens.RadiusPill), ambientColor = Color.Black, spotColor = Color.Black)
+                .onGloballyPositioned { coords ->
+                    val p = coords.positionInRoot()
+                    dockPos[0] = p.x
+                    dockPos[1] = p.y
+                }
+                .shadow(14.dp, RoundedCornerShape(ThemeTokens.RadiusPill), ambientColor = Color.Black, spotColor = Color.Black)
                 .clip(RoundedCornerShape(ThemeTokens.RadiusPill))
-                .background(ThemeTokens.SurfaceElevated)
+                .drawWithContent {
+                    if (MotionSystem.backdropBlurEnabled && dockBlurEffect != null && size.width >= 1f && size.height >= 1f) {
+                        dockBlurLayer.renderEffect = dockBlurEffect
+                        dockBlurLayer.record {
+                            translate(-dockPos[0], -dockPos[1]) {
+                                drawLayer(contentLayer)
+                            }
+                        }
+                        drawLayer(dockBlurLayer)
+                    }
+                    drawRect(if (MotionSystem.backdropBlurEnabled) ThemeTokens.SurfaceElevated else Color(0xF0141720))
+                    drawContent()
+                }
                 .border(0.9.dp, Brush.verticalGradient(listOf(ThemeTokens.RimTop, ThemeTokens.RimBottom)), RoundedCornerShape(ThemeTokens.RadiusPill))
                 .padding(4.dp)
         ) {
@@ -1272,8 +1401,8 @@ fun FloatingDockBar(
             val slotPx = with(density) { slotWidth.toPx() }
             Box(
                 modifier = Modifier
-                    .graphicsLayer { translationX = slotPx * pageFraction }
-                    .directionalMotionBlur(velocityX = dragVelocity, maxDp = 5f)
+                    .graphicsLayer { translationX = slotPx * pageFractionProvider() }
+                    .directionalMotionBlur(velocityXProvider = dragVelocityProvider, maxDp = 5f)
                     .width(slotWidth)
                     .fillMaxHeight()
                     .clip(RoundedCornerShape(22.dp))
@@ -1337,7 +1466,7 @@ fun JiduOverlayHost(
 ) {
     val scrimAlpha by animateFloatAsState(
         targetValue = if (visible) 0.68f else 0f,
-        animationSpec = tween(220),
+        animationSpec = tween(200),
         label = "ovScrim"
     )
     var dragOffset by remember(visible) { mutableFloatStateOf(0f) }
@@ -1363,14 +1492,14 @@ fun JiduOverlayHost(
             AnimatedVisibility(
                 visible = visible,
                 enter = if (asBottomSheet) {
-                    slideInVertically(MotionSystem.spatialSpring()) { it / 2 } + fadeIn(tween(180))
+                    slideInVertically(MotionSystem.spatialSpring()) { it / 2 } + fadeIn(tween(170))
                 } else {
-                    scaleIn(MotionSystem.spatialSpring(), initialScale = 0.90f) + fadeIn(tween(180))
+                    scaleIn(MotionSystem.spatialSpring(), initialScale = 0.90f) + fadeIn(tween(170))
                 },
                 exit = if (asBottomSheet) {
-                    slideOutVertically(tween(180)) { it / 2 } + fadeOut(tween(150))
+                    slideOutVertically(tween(170)) { it / 2 } + fadeOut(tween(140))
                 } else {
-                    scaleOut(tween(160), targetScale = 0.90f) + fadeOut(tween(140))
+                    scaleOut(tween(150), targetScale = 0.90f) + fadeOut(tween(130))
                 },
                 modifier = Modifier
                     .align(if (asBottomSheet) Alignment.BottomCenter else Alignment.Center)
@@ -1378,7 +1507,7 @@ fun JiduOverlayHost(
             ) {
                 val corner by animateDpAsState(
                     targetValue = if (asBottomSheet && dragOffset > 12f) 28.dp else 20.dp,
-                    animationSpec = tween(140),
+                    animationSpec = tween(130),
                     label = "ovCor"
                 )
                 Column(
@@ -1388,7 +1517,10 @@ fun JiduOverlayHost(
                         .graphicsLayer {
                             if (asBottomSheet) translationY = snapDrag
                         }
-                        .directionalMotionBlur(velocityY = if (asBottomSheet && abs(dragOffset) > 4f) (dragOffset / 180f).coerceIn(0f, 1f) else 0f, maxDp = 4f)
+                        .directionalMotionBlur(
+                            velocityYProvider = { if (asBottomSheet && abs(dragOffset) > 4f) (dragOffset / 180f).coerceIn(0f, 1f) else 0f },
+                            maxDp = 4f
+                        )
                         .then(
                             if (asBottomSheet) {
                                 Modifier.draggable(
@@ -1401,7 +1533,7 @@ fun JiduOverlayHost(
                                 )
                             } else Modifier
                         )
-                        .shadow(20.dp, RoundedCornerShape(corner))
+                        .shadow(18.dp, RoundedCornerShape(corner))
                         .clip(RoundedCornerShape(corner))
                         .background(ThemeTokens.Surface1)
                         .border(0.9.dp, Brush.verticalGradient(listOf(ThemeTokens.RimTop, ThemeTokens.RimBottom)), RoundedCornerShape(corner))

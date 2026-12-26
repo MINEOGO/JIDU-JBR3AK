@@ -11,7 +11,6 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
-import android.util.Base64
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
@@ -35,6 +34,8 @@ import java.nio.charset.StandardCharsets
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
 
 data class DeviceInfo(
     val name: String,
@@ -119,6 +120,9 @@ fun installedVer(ctx: Context): String = try {
 
 @Stable
 class JiduState(val activity: ComponentActivity, val prefs: SharedPreferences) {
+    private val ioPool: ExecutorService = Executors.newFixedThreadPool(4)
+    private var cachedWheel: Lamp.Wheel? = null
+
     var isAppForeground by mutableStateOf(true)
     var targetHost by mutableStateOf(prefs.getString("jailbroken_host", "192.168.31.1") ?: "192.168.31.1")
     var urlInput by mutableStateOf(prefs.getString("last_url", "https://192.168.31.1") ?: "https://192.168.31.1")
@@ -192,6 +196,7 @@ class JiduState(val activity: ComponentActivity, val prefs: SharedPreferences) {
 
     var netSection by mutableIntStateOf(0)
     val devices = mutableStateListOf<DeviceInfo>()
+    var devicesVersion by mutableIntStateOf(0)
     val deviceHistory = mutableStateMapOf<String, String>()
     var loadingDevices by mutableStateOf(false)
     var deviceQuery by mutableStateOf("")
@@ -202,6 +207,7 @@ class JiduState(val activity: ComponentActivity, val prefs: SharedPreferences) {
 
     val fwRules = mutableStateListOf<String>()
     val redirRules = mutableStateListOf<String>()
+    var fwVersion by mutableIntStateOf(0)
     var fwQuery by mutableStateOf("")
     var fwError by mutableStateOf<String?>(null)
     var loadingFw by mutableStateOf(false)
@@ -220,6 +226,7 @@ class JiduState(val activity: ComponentActivity, val prefs: SharedPreferences) {
     var fmPath by mutableStateOf("/")
     val fmBackStack = mutableStateListOf<String>()
     val fmEntries = mutableStateListOf<FileEntry>()
+    var filesVersion by mutableIntStateOf(0)
     val fmSelectedPaths = mutableStateListOf<String>()
     var fmSelectionMode by mutableStateOf(false)
     var loadingFiles by mutableStateOf(false)
@@ -250,6 +257,23 @@ class JiduState(val activity: ComponentActivity, val prefs: SharedPreferences) {
     init {
         val rawHist = prefs.getString("term_hist", "") ?: ""
         rawHist.split("\n").filter { it.isNotBlank() }.forEach { termHistory.add(it) }
+    }
+
+    fun runIo(task: () -> Unit) {
+        if (!ioPool.isShutdown) ioPool.execute(task)
+    }
+
+    fun getOrCreateWheel(ctx: Context): Lamp.Wheel {
+        val existing = cachedWheel
+        if (existing != null) return existing
+        return Lamp.Wheel(ctx.applicationContext).also { cachedWheel = it }
+    }
+
+    fun dispose() {
+        updateCancelled = true
+        cachedWheel?.setPick(null)
+        cachedWheel = null
+        ioPool.shutdownNow()
     }
 
     fun showBanner(text: String, color: Color = ThemeTokens.RootGreen, ok: Boolean = true) {
@@ -289,7 +313,7 @@ class JiduState(val activity: ComponentActivity, val prefs: SharedPreferences) {
 
     private fun pushSample(list: MutableList<TelemetrySample>, value: Float, label: String) {
         list.add(TelemetrySample(value, label))
-        if (list.size > 240) list.removeAt(0)
+        if (list.size > 180) list.removeAt(0)
     }
 
     fun visibleSamples(list: List<TelemetrySample>): List<TelemetrySample> {
@@ -302,14 +326,14 @@ class JiduState(val activity: ComponentActivity, val prefs: SharedPreferences) {
     }
 
     fun checkBoot() {
-        Thread {
+        runIo {
             try {
                 val res = Lamp.ssh(targetHost, "[ -e /etc/rc.d/S99idu-ssh ] && echo ON || echo OFF").trim()
                 activity.runOnUiThread { bootSsh = res == "ON" }
             } catch (e: Exception) {
                 handleSshError(e)
             }
-        }.start()
+        }
     }
 
     fun toggleBootSsh(enable: Boolean) {
@@ -318,7 +342,7 @@ class JiduState(val activity: ComponentActivity, val prefs: SharedPreferences) {
         } else {
             "rm -f /etc/rc.d/S99idu-ssh /etc/rc.d/K01idu-ssh; echo OFF"
         }
-        Thread {
+        runIo {
             try {
                 val res = Lamp.ssh(targetHost, cmd).trim()
                 activity.runOnUiThread {
@@ -329,7 +353,7 @@ class JiduState(val activity: ComponentActivity, val prefs: SharedPreferences) {
                 handleSshError(e)
                 showBanner("Failed to toggle Boot SSH", ThemeTokens.SystemRed, false)
             }
-        }.start()
+        }
     }
 
     fun verify(fromPull: Boolean = false) {
@@ -339,7 +363,7 @@ class JiduState(val activity: ComponentActivity, val prefs: SharedPreferences) {
         verifyError = null
         if (fromPull) refreshingOverview = true
         statusText = "Verifying $h…"
-        Thread {
+        runIo {
             val t0 = System.currentTimeMillis()
             if (!Rig.portOpen(h, 22)) {
                 activity.runOnUiThread {
@@ -349,7 +373,7 @@ class JiduState(val activity: ComponentActivity, val prefs: SharedPreferences) {
                     verifyError = "SSH port 22 closed on $h"
                     statusText = if (isJailbroken) "Saved • Offline" else "Not Jailbroken"
                 }
-                return@Thread
+                return@runIo
             }
             try {
                 val out = Lamp.ssh(h, "id -u; echo '::'; cat /tmp/sysinfo/model 2>/dev/null || uname -m").trim()
@@ -392,14 +416,14 @@ class JiduState(val activity: ComponentActivity, val prefs: SharedPreferences) {
                 log("[chk] ${e.message}")
                 handleSshError(e)
             }
-        }.start()
+        }
     }
 
     fun startExploit() {
         busy = true
         exploitProgress = 0.08f
         prefs.edit().putString("last_url", urlInput).apply()
-        Thread {
+        runIo {
             try {
                 val rig = Rig(urlInput, passInput, Rig.Sink { line ->
                     log(line)
@@ -432,14 +456,14 @@ class JiduState(val activity: ComponentActivity, val prefs: SharedPreferences) {
                     exploitProgress = 0f
                 }
             }
-        }.start()
+        }
     }
 
     fun fetchTelemetryOnce(cpuRamOnly: Boolean = false, netOnly: Boolean = false) {
         if (!isVerified) return
         if (cpuRamOnly) refreshingCpuRam = true
         if (netOnly) refreshingNet = true
-        Thread {
+        runIo {
             try {
                 val cmd = "echo '@@C@@'; head -n 1 /proc/stat; echo '@@M@@'; grep -E '^(MemTotal|MemAvailable|MemFree|Buffers|Cached):' /proc/meminfo; echo '@@N@@'; cat /proc/net/dev; echo '@@U@@'; uptime; echo '@@L@@'; cat /proc/loadavg; echo '@@D@@'; df -h"
                 val out = Lamp.ssh(targetHost, cmd)
@@ -544,7 +568,7 @@ class JiduState(val activity: ComponentActivity, val prefs: SharedPreferences) {
                     refreshingNet = false
                 }
             }
-        }.start()
+        }
     }
 
     fun runTerminalCommand(raw: String) {
@@ -560,14 +584,15 @@ class JiduState(val activity: ComponentActivity, val prefs: SharedPreferences) {
         termCmdRunning = true
         val startMs = System.currentTimeMillis()
         termOut += "\n$ $c\n"
-        Thread {
+        runIo {
             try {
                 val res = Lamp.ssh(targetHost, c)
                 val dt = System.currentTimeMillis() - startMs
                 activity.runOnUiThread {
                     if (!termCancelFlag) {
                         termExecDurationMs = dt
-                        termOut += res.ifEmpty { "(ok)\n" }
+                        val next = termOut + res.ifEmpty { "(ok)\n" }
+                        termOut = if (next.length > 24000) next.takeLast(24000) else next
                     } else {
                         termOut += "[stopped]\n"
                     }
@@ -582,39 +607,41 @@ class JiduState(val activity: ComponentActivity, val prefs: SharedPreferences) {
                 }
                 handleSshError(e)
             }
-        }.start()
+        }
     }
 
     fun saveTerminalOutput() {
         val name = "jidu-term-" + SimpleDateFormat("yyyyMMdd-HHmmss", Locale.ROOT).format(Date()) + ".txt"
-        try {
-            if (Build.VERSION.SDK_INT >= 29) {
-                val cv = ContentValues().apply {
-                    put(MediaStore.Downloads.DISPLAY_NAME, name)
-                    put(MediaStore.Downloads.MIME_TYPE, "text/plain")
-                    put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
-                }
-                val uri = activity.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, cv)
-                if (uri != null) {
-                    activity.contentResolver.openOutputStream(uri)?.use {
-                        it.write(termOut.toByteArray(StandardCharsets.UTF_8))
+        runIo {
+            try {
+                if (Build.VERSION.SDK_INT >= 29) {
+                    val cv = ContentValues().apply {
+                        put(MediaStore.Downloads.DISPLAY_NAME, name)
+                        put(MediaStore.Downloads.MIME_TYPE, "text/plain")
+                        put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
                     }
-                    showBanner("Saved Downloads/$name", ThemeTokens.RootGreen)
-                    return
+                    val uri = activity.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, cv)
+                    if (uri != null) {
+                        activity.contentResolver.openOutputStream(uri)?.use {
+                            it.write(termOut.toByteArray(StandardCharsets.UTF_8))
+                        }
+                        showBanner("Saved Downloads/$name", ThemeTokens.RootGreen)
+                        return@runIo
+                    }
                 }
+                val file = File(activity.getExternalFilesDir(Environment.DIRECTORY_DOCUMENTS) ?: activity.filesDir, name)
+                file.writeText(termOut)
+                showBanner("Saved $name", ThemeTokens.RootGreen)
+            } catch (_: Exception) {
+                activity.runOnUiThread { copyText("term", termOut, "Saved to clipboard") }
             }
-            val file = File(activity.getExternalFilesDir(Environment.DIRECTORY_DOCUMENTS) ?: activity.filesDir, name)
-            file.writeText(termOut)
-            showBanner("Saved $name", ThemeTokens.RootGreen)
-        } catch (e: Exception) {
-            copyText("term", termOut, "Saved to clipboard")
         }
     }
 
     fun loadDevices() {
         loadingDevices = true
         val stamp = SimpleDateFormat("HH:mm:ss", Locale.ROOT).format(Date())
-        Thread {
+        runIo {
             try {
                 val out = Lamp.ssh(targetHost, "echo '@@L@@'; cat /tmp/dhcp.leases 2>/dev/null; echo '@@B@@'; iptables -S FORWARD 2>/dev/null | grep -i DROP || true")
                 val parts = out.split("@@B@@")
@@ -633,6 +660,7 @@ class JiduState(val activity: ComponentActivity, val prefs: SharedPreferences) {
                 activity.runOnUiThread {
                     devices.clear()
                     devices.addAll(list)
+                    devicesVersion += 1
                     list.forEach { d ->
                         deviceHistory[d.mac] = "Seen $stamp • ${d.ip}"
                     }
@@ -642,13 +670,13 @@ class JiduState(val activity: ComponentActivity, val prefs: SharedPreferences) {
                 activity.runOnUiThread { loadingDevices = false }
                 handleSshError(e)
             }
-        }.start()
+        }
     }
 
     fun loadFwAndRedir() {
         loadingFw = true
         fwError = null
-        Thread {
+        runIo {
             try {
                 val out = Lamp.ssh(targetHost, "echo '@@F@@'; iptables -S FORWARD 2>/dev/null | grep -E 'DROP|REJECT' || true; echo '@@R@@'; iptables -t nat -S PREROUTING 2>/dev/null | grep DNAT || true")
                 val parts = out.split("@@R@@")
@@ -657,6 +685,7 @@ class JiduState(val activity: ComponentActivity, val prefs: SharedPreferences) {
                 activity.runOnUiThread {
                     fwRules.clear(); fwRules.addAll(fList)
                     redirRules.clear(); redirRules.addAll(rList)
+                    fwVersion += 1
                     loadingFw = false
                 }
             } catch (e: Exception) {
@@ -666,13 +695,13 @@ class JiduState(val activity: ComponentActivity, val prefs: SharedPreferences) {
                 }
                 handleSshError(e)
             }
-        }.start()
+        }
     }
 
     fun deleteRuleConfirmed(isNat: Boolean, rule: String) {
         if (!rule.startsWith("-A ")) return
         val cmd = if (isNat) "iptables -t nat -D ${rule.substring(3)}" else "iptables -D ${rule.substring(3)}"
-        Thread {
+        runIo {
             try {
                 Lamp.ssh(targetHost, cmd)
                 loadFwAndRedir()
@@ -681,7 +710,7 @@ class JiduState(val activity: ComponentActivity, val prefs: SharedPreferences) {
                 handleSshError(e)
                 showBanner("Failed to delete rule", ThemeTokens.SystemRed, false)
             }
-        }.start()
+        }
     }
 
     fun runDiagnostic(tool: String, baseCmd: String) {
@@ -689,7 +718,7 @@ class JiduState(val activity: ComponentActivity, val prefs: SharedPreferences) {
         activeDiagTool = tool
         val t0 = System.currentTimeMillis()
         val stamp = SimpleDateFormat("HH:mm:ss", Locale.ROOT).format(Date())
-        Thread {
+        runIo {
             try {
                 val res = Lamp.ssh(targetHost, "$baseCmd '$h' 2>&1")
                 val dt = System.currentTimeMillis() - t0
@@ -712,7 +741,7 @@ class JiduState(val activity: ComponentActivity, val prefs: SharedPreferences) {
                 }
                 handleSshError(e)
             }
-        }.start()
+        }
     }
 
     fun loadDir(path: String, pushBack: Boolean = false) {
@@ -724,7 +753,7 @@ class JiduState(val activity: ComponentActivity, val prefs: SharedPreferences) {
         fmSelectionMode = false
         fmSelectedPaths.clear()
         val regex = Regex("""^([dl\-][rwxstST\-]{9}\S*)\s+\d+\s+(\S+)\s+(\S+)\s+(\d+)\s+(.{12})\s+(.+)$""")
-        Thread {
+        runIo {
             try {
                 val out = Lamp.ssh(targetHost, "ls -lAp '$safe' 2>&1")
                 val lines = out.lines()
@@ -733,7 +762,7 @@ class JiduState(val activity: ComponentActivity, val prefs: SharedPreferences) {
                         loadingFiles = false
                         fmError = out.trim()
                     }
-                    return@Thread
+                    return@runIo
                 }
                 val parsed = mutableListOf<FileEntry>()
                 lines.forEach { ln ->
@@ -759,6 +788,7 @@ class JiduState(val activity: ComponentActivity, val prefs: SharedPreferences) {
                     fmPath = clean
                     fmEntries.clear()
                     fmEntries.addAll(parsed)
+                    filesVersion += 1
                     loadingFiles = false
                 }
             } catch (e: Exception) {
@@ -768,7 +798,7 @@ class JiduState(val activity: ComponentActivity, val prefs: SharedPreferences) {
                 }
                 handleSshError(e)
             }
-        }.start()
+        }
     }
 
     fun scaleColorByBrightness(color: Int, b: Float): Int {
@@ -790,7 +820,7 @@ class JiduState(val activity: ComponentActivity, val prefs: SharedPreferences) {
             if (ledHistory.size > 6) ledHistory.removeAt(ledHistory.lastIndex)
         }
         ledBusy = true
-        Thread {
+        runIo {
             var ok = true
             Lamp.apply(targetHost, finalColor) { msg ->
                 log(msg)
@@ -804,14 +834,14 @@ class JiduState(val activity: ComponentActivity, val prefs: SharedPreferences) {
                     ok
                 )
             }
-        }.start()
+        }
     }
 
     fun runServiceOp(name: String, cmd: String) {
         if (svcStatusMap[name] == ServiceStatus.RUNNING) return
         svcStatusMap[name] = ServiceStatus.RUNNING
         val stamp = SimpleDateFormat("HH:mm:ss", Locale.ROOT).format(Date())
-        Thread {
+        runIo {
             try {
                 val res = Lamp.ssh(targetHost, cmd)
                 activity.runOnUiThread {
@@ -830,7 +860,7 @@ class JiduState(val activity: ComponentActivity, val prefs: SharedPreferences) {
                 }
                 handleSshError(e)
             }
-        }.start()
+        }
     }
 
     private fun openFollowingRedirects(rawUrl: String): HttpURLConnection {
@@ -863,7 +893,7 @@ class JiduState(val activity: ComponentActivity, val prefs: SharedPreferences) {
         updateState = UpdateState.Checking
         log("[upd] checking…")
         showBanner("Checking GitHub releases…", ThemeTokens.FiberBlue, ok = false)
-        Thread {
+        runIo {
             try {
                 val con = openFollowingRedirects("https://api.github.com/repos/MINEOGO/JIDU-JBR3AK/releases/latest")
                 val code = con.responseCode
@@ -871,7 +901,7 @@ class JiduState(val activity: ComponentActivity, val prefs: SharedPreferences) {
                     con.disconnect()
                     activity.runOnUiThread { updateState = UpdateState.Failed("GitHub HTTP $code") }
                     showBanner("Update check HTTP $code", ThemeTokens.SystemRed, false)
-                    return@Thread
+                    return@runIo
                 }
                 val body = con.inputStream.bufferedReader().readText()
                 con.disconnect()
@@ -893,13 +923,13 @@ class JiduState(val activity: ComponentActivity, val prefs: SharedPreferences) {
                 }
                 if (url.isEmpty()) {
                     activity.runOnUiThread { updateState = UpdateState.Failed("No APK asset in release") }
-                    return@Thread
+                    return@runIo
                 }
                 if (cmpVer(tag, cur) <= 0) {
                     activity.runOnUiThread { updateState = UpdateState.Idle }
                     log("[upd] up to date ($tag)")
                     showBanner("Already on latest ($tag)", ThemeTokens.RootGreen)
-                    return@Thread
+                    return@runIo
                 }
                 log("[upd] downloading $tag…")
                 activity.runOnUiThread {
@@ -910,7 +940,7 @@ class JiduState(val activity: ComponentActivity, val prefs: SharedPreferences) {
                     val c = dl.responseCode
                     dl.disconnect()
                     activity.runOnUiThread { updateState = UpdateState.Failed("Download HTTP $c") }
-                    return@Thread
+                    return@runIo
                 }
                 val totalLen = dl.contentLengthLong.takeIf { it > 0L } ?: sizeHint
                 val tmp = File(activity.cacheDir, "airfiber-jbr3ak-update.apk.tmp")
@@ -927,7 +957,7 @@ class JiduState(val activity: ComponentActivity, val prefs: SharedPreferences) {
                                 tmp.delete()
                                 activity.runOnUiThread { updateState = UpdateState.Idle }
                                 showBanner("Download cancelled", ThemeTokens.WarmAmber, false)
-                                return@Thread
+                                return@runIo
                             }
                             val n = input.read(buf)
                             if (n < 0) break
@@ -955,7 +985,7 @@ class JiduState(val activity: ComponentActivity, val prefs: SharedPreferences) {
                 activity.runOnUiThread { updateState = UpdateState.Failed(e.message ?: "Download failed") }
                 showBanner("Update failed: ${e.message}", ThemeTokens.SystemRed, false)
             }
-        }.start()
+        }
     }
 
     fun installApk(apk: File) {

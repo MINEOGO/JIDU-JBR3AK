@@ -1,9 +1,6 @@
 package com.mineogo.jidutool
 
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
@@ -17,9 +14,6 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -41,7 +35,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
@@ -127,6 +120,7 @@ private val KnownCmds = listOf(
 fun OverviewScreen(
     state: JiduState,
     listState: LazyListState,
+    isActiveTab: Boolean,
     topPad: Dp,
     bottomPad: Dp
 ) {
@@ -138,14 +132,14 @@ fun OverviewScreen(
     val logScroll = rememberScrollState()
     var sessionSec by remember { mutableLongStateOf(0L) }
 
-    LaunchedEffect(state.isVerified, state.connectedSinceMs, state.isAppForeground) {
-        while (state.isVerified && state.connectedSinceMs > 0L && state.isAppForeground) {
+    LaunchedEffect(state.isVerified, state.connectedSinceMs, isActiveTab) {
+        while (state.isVerified && state.connectedSinceMs > 0L && isActiveTab) {
             sessionSec = ((System.currentTimeMillis() - state.connectedSinceMs) / 1000L).coerceAtLeast(0L)
             delay(1000L)
         }
     }
     LaunchedEffect(state.logs.size) {
-        logScroll.animateScrollTo(logScroll.maxValue)
+        if (isActiveTab) logScroll.animateScrollTo(logScroll.maxValue)
     }
     LaunchedEffect(copyAck) {
         if (copyAck) {
@@ -165,7 +159,7 @@ fun OverviewScreen(
             contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = topPad, bottom = bottomPad),
             verticalArrangement = Arrangement.spacedBy(if (state.compactDashboard) 9.dp else 12.dp)
         ) {
-            item {
+            item(key = "dash_toolbar") {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -193,7 +187,7 @@ fun OverviewScreen(
                     JiduIconButton(
                         icon = Icons.Rounded.Refresh,
                         tint = ThemeTokens.FiberBlue,
-                        spinning = state.verifying || state.refreshingOverview,
+                        spinning = isActiveTab && (state.verifying || state.refreshingOverview),
                         onClick = { state.verify(fromPull = true) }
                     )
                 }
@@ -232,7 +226,7 @@ fun OverviewScreen(
                 }
             }
 
-            item {
+            item(key = "router_conn") {
                 JiduSectionCard(
                     index = 0,
                     title = "Router Connection",
@@ -273,17 +267,15 @@ fun OverviewScreen(
                             }
                             Spacer(Modifier.width(11.dp))
                             Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    JiduStatusBadge(
-                                        label = state.statusText,
-                                        color = when {
-                                            state.isVerified -> ThemeTokens.RootGreen
-                                            state.verifying || state.isJailbroken -> ThemeTokens.WarmAmber
-                                            else -> ThemeTokens.SystemRed
-                                        },
-                                        breathing = state.isVerified || state.verifying
-                                    )
-                                }
+                                JiduStatusBadge(
+                                    label = state.statusText,
+                                    color = when {
+                                        state.isVerified -> ThemeTokens.RootGreen
+                                        state.verifying || state.isJailbroken -> ThemeTokens.WarmAmber
+                                        else -> ThemeTokens.SystemRed
+                                    },
+                                    breathing = isActiveTab && (state.isVerified || state.verifying)
+                                )
                                 if (state.isVerified) {
                                     val mins = sessionSec / 60
                                     val secs = sessionSec % 60
@@ -365,19 +357,19 @@ fun OverviewScreen(
             }
 
             if (state.showChartWidget) {
-                item {
-                    TelemetryDashboardCard(state = state)
+                item(key = "telemetry_card") {
+                    TelemetryDashboardCard(state = state, isActiveTab = isActiveTab)
                 }
             }
 
             if (state.showStorageWidget) {
-                item {
-                    StorageCard(state = state)
+                item(key = "storage_card") {
+                    StorageCard(state = state, isActiveTab = isActiveTab)
                 }
             }
 
             if (state.showUnlockWidget) {
-                item {
+                item(key = "unlock_card") {
                     JiduSectionCard(
                         index = 3,
                         title = "Jailbreak Exploit",
@@ -385,7 +377,7 @@ fun OverviewScreen(
                         compact = state.compactDashboard,
                         trailing = {
                             if (state.busy) {
-                                JiduStatusBadge(label = "${(state.exploitProgress * 100f).roundToInt()}%", color = ThemeTokens.FiberBlue, breathing = true)
+                                JiduStatusBadge(label = "${(state.exploitProgress * 100f).roundToInt()}%", color = ThemeTokens.FiberBlue, breathing = isActiveTab)
                             }
                         }
                     ) {
@@ -454,8 +446,11 @@ fun OverviewScreen(
                                     .padding(10.dp)
                                     .verticalScroll(logScroll)
                             ) {
+                                val logJoined = remember(state.logs.size, state.logs.lastOrNull()) {
+                                    state.logs.joinToString("\n")
+                                }
                                 Text(
-                                    text = state.logs.joinToString("\n"),
+                                    text = logJoined,
                                     fontSize = 11.sp,
                                     fontFamily = FontFamily.Monospace,
                                     color = Color(0xFF86EFAC),
@@ -504,24 +499,28 @@ fun OverviewScreen(
 }
 
 @Composable
-private fun TelemetryDashboardCard(state: JiduState) {
+private fun TelemetryDashboardCard(state: JiduState, isActiveTab: Boolean) {
     var expandSys by remember { mutableStateOf(false) }
     var expandNet by remember { mutableStateOf(false) }
 
-    val animCpu by animateFloatAsState(state.cpuRaw, tween(450), label = "aCpu")
-    val animRamPct by animateFloatAsState(state.ramPct.toFloat(), tween(450), label = "aRam")
-    val animDl by animateFloatAsState(state.dlRawKb, tween(450), label = "aDl")
-    val animUl by animateFloatAsState(state.ulRawKb, tween(450), label = "aUl")
+    val animCpu by animateFloatAsState(state.cpuRaw, tween(420), label = "aCpu")
+    val animRamPct by animateFloatAsState(state.ramPct.toFloat(), tween(420), label = "aRam")
+    val animDl by animateFloatAsState(state.dlRawKb, tween(420), label = "aDl")
+    val animUl by animateFloatAsState(state.ulRawKb, tween(420), label = "aUl")
 
-    val cpuSamples = state.visibleSamples(state.cpuHist)
-    val ramSamples = state.visibleSamples(state.ramHist)
-    val dlSamples = state.visibleSamples(state.dlHist)
-    val ulSamples = state.visibleSamples(state.ulHist)
+    val cpuPoints = remember(state.telemetryPulse, state.telemetryRangeIdx) { state.visibleSamples(state.cpuHist).map { it.value } }
+    val ramPoints = remember(state.telemetryPulse, state.telemetryRangeIdx) { state.visibleSamples(state.ramHist).map { it.value } }
+    val dlSamples = remember(state.telemetryPulse, state.telemetryRangeIdx) { state.visibleSamples(state.dlHist) }
+    val ulSamples = remember(state.telemetryPulse, state.telemetryRangeIdx) { state.visibleSamples(state.ulHist) }
+    val dlPoints = remember(dlSamples) { dlSamples.map { it.value } }
+    val ulPoints = remember(ulSamples) { ulSamples.map { it.value } }
+
+    val isLiveActive = isActiveTab && state.isVerified && !state.telemetryPaused
 
     JiduSectionCard(
         index = 1,
         title = "System Telemetry",
-        subtitle = cpuSamples.lastOrNull()?.let { "Updated ${it.timeLabel}" } ?: if (state.isVerified) "Sampling…" else "Connect SSH to stream",
+        subtitle = ulSamples.lastOrNull()?.let { "Updated ${it.timeLabel}" } ?: if (state.isVerified) "Sampling…" else "Connect SSH to stream",
         compact = state.compactDashboard,
         trailing = {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -533,7 +532,7 @@ private fun TelemetryDashboardCard(state: JiduState) {
                 JiduIconButton(
                     icon = Icons.Rounded.Refresh,
                     tint = ThemeTokens.FiberBlue,
-                    spinning = state.refreshingCpuRam || state.refreshingNet,
+                    spinning = isActiveTab && (state.refreshingCpuRam || state.refreshingNet),
                     enabled = state.isVerified,
                     onClick = { state.fetchTelemetryOnce(cpuRamOnly = true, netOnly = true) }
                 )
@@ -561,7 +560,7 @@ private fun TelemetryDashboardCard(state: JiduState) {
                             Spacer(Modifier.width(5.dp))
                             Text("CPU", fontSize = 11.sp, fontWeight = FontWeight.Medium, color = ThemeTokens.InkMuted)
                         }
-                        if (state.refreshingCpuRam) {
+                        if (state.refreshingCpuRam && isActiveTab) {
                             PulseStatusDot(ThemeTokens.SignalCyan, true)
                         }
                     }
@@ -572,9 +571,9 @@ private fun TelemetryDashboardCard(state: JiduState) {
                         color = ThemeTokens.InkPrimary
                     )
                     LiveAreaChart(
-                        points = cpuSamples.map { it.value },
+                        points = cpuPoints,
                         accent = ThemeTokens.SignalCyan,
-                        isLive = state.isVerified && !state.telemetryPaused,
+                        isLive = isLiveActive,
                         modifier = Modifier.fillMaxWidth().height(42.dp)
                     )
                 }
@@ -595,9 +594,9 @@ private fun TelemetryDashboardCard(state: JiduState) {
                         maxLines = 1
                     )
                     LiveAreaChart(
-                        points = ramSamples.map { it.value },
+                        points = ramPoints,
                         accent = ThemeTokens.FiberBlue,
-                        isLive = state.isVerified && !state.telemetryPaused,
+                        isLive = isLiveActive,
                         modifier = Modifier.fillMaxWidth().height(42.dp)
                     )
                 }
@@ -633,9 +632,9 @@ private fun TelemetryDashboardCard(state: JiduState) {
                         color = ThemeTokens.InkPrimary
                     )
                     LiveAreaChart(
-                        points = dlSamples.map { it.value },
+                        points = dlPoints,
                         accent = ThemeTokens.RootGreen,
-                        isLive = state.isVerified && !state.telemetryPaused,
+                        isLive = isLiveActive,
                         modifier = Modifier.fillMaxWidth().height(38.dp)
                     )
                     Text("Uptime ${state.uptimeText}", fontSize = 10.sp, color = ThemeTokens.InkMuted, maxLines = 1)
@@ -655,12 +654,12 @@ private fun TelemetryDashboardCard(state: JiduState) {
                         color = ThemeTokens.InkPrimary
                     )
                     LiveAreaChart(
-                        points = ulSamples.map { it.value },
+                        points = ulPoints,
                         accent = ThemeTokens.WarmAmber,
-                        isLive = state.isVerified && !state.telemetryPaused,
+                        isLive = isLiveActive,
                         modifier = Modifier.fillMaxWidth().height(38.dp)
                     )
-                    Text("Samples: ${dlSamples.size}", fontSize = 10.sp, color = ThemeTokens.InkMuted)
+                    Text("Samples: ${dlPoints.size}", fontSize = 10.sp, color = ThemeTokens.InkMuted)
                 }
             }
 
@@ -687,17 +686,20 @@ private fun TelemetryDashboardCard(state: JiduState) {
 }
 
 @Composable
-private fun StorageCard(state: JiduState) {
+private fun StorageCard(state: JiduState, isActiveTab: Boolean) {
     var expandDisk by remember { mutableStateOf(false) }
-    val animPct by animateFloatAsState(state.diskPct.toFloat(), tween(450), label = "diskP")
+    val animPct by animateFloatAsState(state.diskPct.toFloat(), tween(420), label = "diskP")
     val warnLow = state.diskPct >= 85
-    val warnInf = rememberInfiniteTransition(label = "dWarn")
-    val warnAlpha by warnInf.animateFloat(
-        initialValue = 1f,
-        targetValue = 0.45f,
-        animationSpec = infiniteRepeatable(tween(900), RepeatMode.Reverse),
-        label = "dWarnA"
-    )
+    val warnAlpha = if (warnLow && isActiveTab && !MotionSystem.reducedMotion) {
+        val warnInf = rememberInfiniteTransition(label = "dWarn")
+        val a by warnInf.animateFloat(
+            initialValue = 1f,
+            targetValue = 0.45f,
+            animationSpec = infiniteRepeatable(tween(900), RepeatMode.Reverse),
+            label = "dWarnA"
+        )
+        a
+    } else 1f
     JiduSectionCard(
         index = 2,
         title = "Flash Storage",
@@ -710,7 +712,7 @@ private fun StorageCard(state: JiduState) {
                         Icons.Rounded.WarningAmber,
                         null,
                         tint = ThemeTokens.SystemRed,
-                        modifier = Modifier.size(18.dp).graphicsLayer { alpha = if (MotionSystem.reducedMotion) 1f else warnAlpha }
+                        modifier = Modifier.size(18.dp).graphicsLayer { alpha = warnAlpha }
                     )
                 }
                 Text(
@@ -763,8 +765,9 @@ private fun StorageCard(state: JiduState) {
 }
 
 private fun highlightShellOutput(raw: String, accentText: Color, query: String): AnnotatedString {
+    val sliced = if (raw.length > 10000) raw.takeLast(10000) else raw
     return buildAnnotatedString {
-        raw.lines().forEachIndexed { idx, line ->
+        sliced.lines().forEachIndexed { idx, line ->
             if (idx > 0) append("\n")
             val trim = line.trimStart()
             val baseStyle = when {
@@ -800,6 +803,7 @@ private fun highlightShellOutput(raw: String, accentText: Color, query: String):
 @Composable
 fun TerminalScreen(
     state: JiduState,
+    isActiveTab: Boolean,
     topPad: Dp,
     bottomPad: Dp
 ) {
@@ -811,12 +815,17 @@ fun TerminalScreen(
     var cmdShake by remember { mutableIntStateOf(0) }
     var copyAck by remember { mutableStateOf(false) }
 
-    val termColors = listOf(
-        Color(0xFFA7F3D0),
-        Color(0xFFBAE6FD),
-        Color(0xFFFDE68A)
-    )
+    val termColors = remember {
+        listOf(
+            Color(0xFFA7F3D0),
+            Color(0xFFBAE6FD),
+            Color(0xFFFDE68A)
+        )
+    }
     val activeInk = termColors.getOrElse(state.termThemeIdx) { termColors[0] }
+    val highlightedOutput = remember(state.termOut, activeInk, state.termSearchQuery) {
+        highlightShellOutput(state.termOut, activeInk, state.termSearchQuery)
+    }
 
     val suggestions by remember {
         derivedStateOf {
@@ -830,21 +839,24 @@ fun TerminalScreen(
             termScroll.maxValue > 36 && termScroll.value < termScroll.maxValue - 24
         }
     }
-    val cursorInf = rememberInfiniteTransition(label = "curT")
-    val cursorAlpha by cursorInf.animateFloat(
-        initialValue = 1f,
-        targetValue = 0.08f,
-        animationSpec = infiniteRepeatable(tween(520), RepeatMode.Reverse),
-        label = "curA"
-    )
+    val cursorAlpha = if (isActiveTab && !MotionSystem.reducedMotion) {
+        val cursorInf = rememberInfiniteTransition(label = "curT")
+        val a by cursorInf.animateFloat(
+            initialValue = 1f,
+            targetValue = 0.08f,
+            animationSpec = infiniteRepeatable(tween(520), RepeatMode.Reverse),
+            label = "curA"
+        )
+        a
+    } else 1f
     val cornerMorph by animateDpAsState(
         targetValue = if (state.termExpanded) 22.dp else 16.dp,
         animationSpec = MotionSystem.spatialSpring(),
         label = "termR"
     )
 
-    LaunchedEffect(state.termOut.length) {
-        termScroll.animateScrollTo(termScroll.maxValue)
+    LaunchedEffect(state.termOut.length, isActiveTab) {
+        if (isActiveTab) termScroll.animateScrollTo(termScroll.maxValue)
     }
     LaunchedEffect(copyAck) {
         if (copyAck) {
@@ -967,7 +979,7 @@ fun TerminalScreen(
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
                         PulseStatusDot(
                             color = if (state.termCmdRunning) ThemeTokens.FiberBlue else if (state.isVerified) ThemeTokens.RootGreen else ThemeTokens.WarmAmber,
-                            active = state.isVerified || state.termCmdRunning
+                            active = isActiveTab && (state.isVerified || state.termCmdRunning)
                         )
                         Spacer(Modifier.width(6.dp))
                         val statusStr = when {
@@ -1016,7 +1028,7 @@ fun TerminalScreen(
                     Column {
                         SelectionContainer {
                             Text(
-                                text = highlightShellOutput(state.termOut, activeInk, state.termSearchQuery),
+                                text = highlightedOutput,
                                 fontFamily = FontFamily.Monospace,
                                 fontSize = state.termFontSizeSp.sp,
                                 lineHeight = (state.termFontSizeSp + 5).sp
@@ -1026,7 +1038,7 @@ fun TerminalScreen(
                             modifier = Modifier
                                 .padding(top = 3.dp)
                                 .size(width = 7.dp, height = 14.dp)
-                                .graphicsLayer { alpha = if (MotionSystem.reducedMotion) 1f else cursorAlpha }
+                                .graphicsLayer { alpha = cursorAlpha }
                                 .background(ThemeTokens.RootGreen)
                         )
                     }

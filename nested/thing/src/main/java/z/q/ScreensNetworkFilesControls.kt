@@ -3,13 +3,12 @@ package com.mineogo.jidutool
 import android.graphics.Color as AColor
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -18,7 +17,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -127,6 +125,7 @@ private fun fileIconFor(entry: FileEntry): ImageVector {
 fun NetworkScreen(
     state: JiduState,
     listState: LazyListState,
+    isActiveTab: Boolean,
     topPad: Dp,
     bottomPad: Dp
 ) {
@@ -143,7 +142,7 @@ fun NetworkScreen(
         }
     }
 
-    val filteredDevices = remember(state.devices.toList(), state.deviceQuery, state.deviceSortIdx, state.deviceFilterBlocked) {
+    val filteredDevices = remember(state.devicesVersion, state.deviceQuery, state.deviceSortIdx, state.deviceFilterBlocked) {
         val base = state.devices.filter { d ->
             val qMatch = state.deviceQuery.isBlank() ||
                 d.name.contains(state.deviceQuery, true) ||
@@ -157,6 +156,13 @@ fun NetworkScreen(
             1 -> base.sortedBy { it.ip }
             else -> base.sortedByDescending { it.blocked }
         }
+    }
+
+    val fwFiltered = remember(state.fwVersion, state.fwQuery) {
+        state.fwRules.filter { state.fwQuery.isBlank() || it.contains(state.fwQuery, true) }
+    }
+    val natFiltered = remember(state.fwVersion, state.fwQuery) {
+        state.redirRules.filter { state.fwQuery.isBlank() || it.contains(state.fwQuery, true) }
     }
 
     val devCountAnim by animateFloatAsState(filteredDevices.size.toFloat(), MotionSystem.snappySpring(), label = "devC")
@@ -176,7 +182,7 @@ fun NetworkScreen(
             contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = topPad, bottom = bottomPad),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            item {
+            item(key = "net_seg") {
                 SegmentedBar(
                     options = listOf("Devices (${devCountAnim.roundToInt()})", "Firewall", "Diagnostics"),
                     selected = state.netSection,
@@ -186,7 +192,7 @@ fun NetworkScreen(
 
             when (state.netSection) {
                 0 -> {
-                    item {
+                    item(key = "net_devices") {
                         JiduSectionCard(
                             index = 0,
                             title = "Connected Devices",
@@ -195,7 +201,7 @@ fun NetworkScreen(
                                 JiduIconButton(
                                     icon = Icons.Rounded.Refresh,
                                     tint = ThemeTokens.FiberBlue,
-                                    spinning = state.loadingDevices,
+                                    spinning = isActiveTab && state.loadingDevices,
                                     onClick = { state.loadDevices() }
                                 )
                             }
@@ -275,7 +281,7 @@ fun NetworkScreen(
                                             JiduStatusBadge(
                                                 label = if (d.blocked) "BLOCKED" else "ONLINE",
                                                 color = if (d.blocked) ThemeTokens.SystemRed else ThemeTokens.RootGreen,
-                                                breathing = !d.blocked
+                                                breathing = isActiveTab && !d.blocked
                                             )
                                         }
 
@@ -296,7 +302,7 @@ fun NetworkScreen(
                                                         onClick = {
                                                             val mac = d.mac.replace(Regex("[^0-9a-fA-F:]"), "")
                                                             val cmd = if (d.blocked) "iptables -D FORWARD -m mac --mac-source $mac -j DROP 2>&1 || true" else "iptables -I FORWARD 1 -m mac --mac-source $mac -j DROP 2>&1"
-                                                            Thread {
+                                                            state.runIo {
                                                                 try {
                                                                     Lamp.ssh(state.targetHost, cmd)
                                                                     state.loadDevices()
@@ -304,7 +310,7 @@ fun NetworkScreen(
                                                                 } catch (e: Exception) {
                                                                     state.handleSshError(e)
                                                                 }
-                                                            }.start()
+                                                            }
                                                         },
                                                         modifier = Modifier.weight(1f)
                                                     )
@@ -333,7 +339,7 @@ fun NetworkScreen(
                 }
 
                 1 -> {
-                    item {
+                    item(key = "net_fw") {
                         JiduSectionCard(
                             index = 0,
                             title = "Firewall & Traffic Redirect",
@@ -348,7 +354,7 @@ fun NetworkScreen(
                                     JiduIconButton(
                                         icon = Icons.Rounded.Refresh,
                                         tint = ThemeTokens.FiberBlue,
-                                        spinning = state.loadingFw,
+                                        spinning = isActiveTab && state.loadingFw,
                                         onClick = { state.loadFwAndRedir() }
                                     )
                                 }
@@ -380,7 +386,7 @@ fun NetworkScreen(
                             )
                             AnimatedVisibility(
                                 visible = showHttpsTooltip,
-                                enter = expandVertically() + fadeIn(tween(240, delayMillis = 80)),
+                                enter = expandVertically() + fadeIn(tween(220, delayMillis = 60)),
                                 exit = shrinkVertically() + fadeOut()
                             ) {
                                 Box(
@@ -408,8 +414,6 @@ fun NetworkScreen(
                             state.fwError?.let { err ->
                                 JiduErrorBanner(message = err, actionLabel = "Retry", onAction = { state.loadFwAndRedir() })
                             }
-                            val fwFiltered = state.fwRules.filter { state.fwQuery.isBlank() || it.contains(state.fwQuery, true) }
-                            val natFiltered = state.redirRules.filter { state.fwQuery.isBlank() || it.contains(state.fwQuery, true) }
                             if (state.loadingFw && fwFiltered.isEmpty() && natFiltered.isEmpty()) {
                                 ShimmerPlaceholder(height = 44.dp)
                                 ShimmerPlaceholder(height = 44.dp)
@@ -462,7 +466,7 @@ fun NetworkScreen(
                 }
 
                 else -> {
-                    item {
+                    item(key = "net_diag") {
                         JiduSectionCard(
                             index = 0,
                             title = "Network Diagnostics",
@@ -520,7 +524,6 @@ fun NetworkScreen(
                                     .clip(RoundedCornerShape(12.dp))
                                     .background(ThemeTokens.ConsoleSurface)
                                     .border(0.8.dp, ThemeTokens.BorderHair, RoundedCornerShape(12.dp))
-                                    .animateContentSize()
                                     .padding(11.dp)
                                     .verticalScroll(rememberScrollState())
                             ) {
@@ -530,7 +533,7 @@ fun NetworkScreen(
                     }
 
                     if (state.diagHistory.isNotEmpty()) {
-                        item {
+                        item(key = "net_diag_hist") {
                             JiduSectionCard(index = 1, title = "Diagnostic History", collapsible = true) {
                                 state.diagHistory.forEachIndexed { idx, entry ->
                                     val isExp = expandedDiagIdx == idx
@@ -561,6 +564,7 @@ fun NetworkScreen(
 fun FilesScreen(
     state: JiduState,
     listState: LazyListState,
+    isActiveTab: Boolean,
     topPad: Dp,
     bottomPad: Dp
 ) {
@@ -574,7 +578,7 @@ fun FilesScreen(
         }
     }
 
-    val visibleEntries = remember(state.fmEntries.toList(), state.fmSearch, state.fmSortIdx) {
+    val visibleEntries = remember(state.filesVersion, state.fmSearch, state.fmSortIdx) {
         val base = state.fmEntries.filter { state.fmSearch.isBlank() || it.name.contains(state.fmSearch, true) }
         when (state.fmSortIdx) {
             0 -> base.sortedWith(compareBy<FileEntry> { !it.isDir }.thenBy { it.name.lowercase(Locale.ROOT) })
@@ -641,7 +645,7 @@ fun FilesScreen(
                             tint = ThemeTokens.InkMuted,
                             onClick = { state.fmSortIdx = (state.fmSortIdx + 1) % 3 }
                         )
-                        JiduIconButton(icon = Icons.Rounded.Refresh, tint = ThemeTokens.FiberBlue, spinning = state.loadingFiles, onClick = { state.loadDir(state.fmPath) })
+                        JiduIconButton(icon = Icons.Rounded.Refresh, tint = ThemeTokens.FiberBlue, spinning = isActiveTab && state.loadingFiles, onClick = { state.loadDir(state.fmPath) })
                     }
                 }
                 Row(
@@ -731,14 +735,14 @@ fun FilesScreen(
                                 } else if (item.isDir) {
                                     state.loadDir(item.path, pushBack = true)
                                 } else {
-                                    Thread {
+                                    state.runIo {
                                         try {
                                             val c = Lamp.ssh(state.targetHost, "head -c 32768 '${item.path.replace("'", "'\\''")}' 2>&1")
                                             state.activity.runOnUiThread { state.editingFile = item.path to c }
                                         } catch (e: Exception) {
                                             state.handleSshError(e)
                                         }
-                                    }.start()
+                                    }
                                 }
                             },
                             onLongClick = {
@@ -795,6 +799,7 @@ fun FilesScreen(
 fun ControlsScreen(
     state: JiduState,
     listState: LazyListState,
+    isActiveTab: Boolean,
     topPad: Dp,
     bottomPad: Dp
 ) {
@@ -803,15 +808,17 @@ fun ControlsScreen(
         animationSpec = MotionSystem.spatialSpring(),
         label = "ledPrev"
     )
-    val presets = listOf(
-        Color(0xFF00E5FF),
-        Color(0xFF2F81F7),
-        Color(0xFF8B5CF6),
-        Color(0xFFEF4444),
-        Color(0xFFF59E0B),
-        Color(0xFF22C55E),
-        Color(0xFFFFFFFF)
-    )
+    val presets = remember {
+        listOf(
+            Color(0xFF00E5FF),
+            Color(0xFF2F81F7),
+            Color(0xFF8B5CF6),
+            Color(0xFFEF4444),
+            Color(0xFFF59E0B),
+            Color(0xFF22C55E),
+            Color(0xFFFFFFFF)
+        )
+    }
     var expandSvcHistory by remember { mutableStateOf(false) }
 
     LazyColumn(
@@ -820,7 +827,7 @@ fun ControlsScreen(
         contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = topPad, bottom = bottomPad),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        item {
+        item(key = "ctrl_led") {
             JiduSectionCard(
                 index = 0,
                 title = "RGB LED Controller",
@@ -848,9 +855,12 @@ fun ControlsScreen(
                 ) {
                     AndroidView(
                         factory = { ctx ->
-                            Lamp.Wheel(ctx).apply {
+                            state.getOrCreateWheel(ctx).apply {
                                 setPick { c -> state.applyLed(c, state.ledBrightness, true) }
                             }
+                        },
+                        update = { w ->
+                            w.setPick { c -> state.applyLed(c, state.ledBrightness, true) }
                         },
                         modifier = Modifier.size(210.dp)
                     )
@@ -914,7 +924,7 @@ fun ControlsScreen(
             }
         }
 
-        item {
+        item(key = "ctrl_svc") {
             JiduSectionCard(
                 index = 1,
                 title = "Service Management",
@@ -927,14 +937,16 @@ fun ControlsScreen(
                     )
                 }
             ) {
-                val ops = listOf(
-                    Triple("Restart SSH", Icons.Rounded.RestartAlt, Pair(ThemeTokens.FiberBlue, "/etc/init.d/idu-ssh restart 2>&1 || /etc/init.d/dropbear restart 2>&1")),
-                    Triple("Restart DNS", Icons.Rounded.Dns, Pair(ThemeTokens.SignalCyan, "/etc/init.d/dnsmasq restart 2>&1 && echo ok")),
-                    Triple("Backup /etc", Icons.Rounded.Archive, Pair(ThemeTokens.WarmAmber, "tar -czf /tmp/etc-config-backup.tar.gz /etc/config 2>&1 && ls -lh /tmp/etc-config-backup.tar.gz")),
-                    Triple("System Log", Icons.Rounded.Terminal, Pair(ThemeTokens.RootGreen, "logread 2>/dev/null | tail -n 60")),
-                    Triple("Kernel Log", Icons.Rounded.Memory, Pair(Color(0xFF6366F1), "dmesg | tail -n 50")),
-                    Triple("Reboot Router", Icons.Rounded.PowerSettingsNew, Pair(ThemeTokens.SystemRed, "reboot"))
-                )
+                val ops = remember {
+                    listOf(
+                        Triple("Restart SSH", Icons.Rounded.RestartAlt, Pair(ThemeTokens.FiberBlue, "/etc/init.d/idu-ssh restart 2>&1 || /etc/init.d/dropbear restart 2>&1")),
+                        Triple("Restart DNS", Icons.Rounded.Dns, Pair(ThemeTokens.SignalCyan, "/etc/init.d/dnsmasq restart 2>&1 && echo ok")),
+                        Triple("Backup /etc", Icons.Rounded.Archive, Pair(ThemeTokens.WarmAmber, "tar -czf /tmp/etc-config-backup.tar.gz /etc/config 2>&1 && ls -lh /tmp/etc-config-backup.tar.gz")),
+                        Triple("System Log", Icons.Rounded.Terminal, Pair(ThemeTokens.RootGreen, "logread 2>/dev/null | tail -n 60")),
+                        Triple("Kernel Log", Icons.Rounded.Memory, Pair(Color(0xFF6366F1), "dmesg | tail -n 50")),
+                        Triple("Reboot Router", Icons.Rounded.PowerSettingsNew, Pair(ThemeTokens.SystemRed, "reboot"))
+                    )
+                }
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     ops.chunked(2).forEach { pair ->
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1001,7 +1013,6 @@ fun ControlsScreen(
                         .clip(RoundedCornerShape(12.dp))
                         .background(ThemeTokens.ConsoleSurface)
                         .border(0.8.dp, ThemeTokens.BorderHair, RoundedCornerShape(12.dp))
-                        .animateContentSize()
                         .padding(10.dp)
                         .verticalScroll(rememberScrollState())
                 ) {
@@ -1010,7 +1021,7 @@ fun ControlsScreen(
             }
         }
 
-        item {
+        item(key = "ctrl_app") {
             val st = state.updateState
             JiduSectionCard(index = 2, title = "Application & Updates") {
                 Row(

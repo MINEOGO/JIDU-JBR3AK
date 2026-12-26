@@ -1,7 +1,10 @@
 package com.mineogo.jidutool
 
+import android.os.Build
 import android.os.Bundle
 import android.util.Base64
+import android.view.Choreographer
+import android.view.Display
 import android.view.WindowManager
 import androidx.activity.BackEventCompat
 import androidx.activity.ComponentActivity
@@ -71,14 +74,17 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.graphics.layer.rememberGraphicsLayer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
@@ -97,15 +103,57 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 class Entry : ComponentActivity() {
+    private var appStateRef: JiduState? = null
+    private var lastFrameNs: Long = 0L
+    private var frameMonitorRunning: Boolean = false
+
+    private val frameCallback = object : Choreographer.FrameCallback {
+        override fun doFrame(frameTimeNanos: Long) {
+            if (!frameMonitorRunning) return
+            if (lastFrameNs != 0L) {
+                val dtMs = (frameTimeNanos - lastFrameNs) / 1_000_000f
+                MotionSystem.recordFrameDurationMs(dtMs)
+            }
+            lastFrameNs = frameTimeNanos
+            Choreographer.getInstance().postFrameCallback(this)
+        }
+    }
+
+    private fun enableHighRefreshRate() {
+        val disp: Display? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            display
+        } else {
+            @Suppress("DEPRECATION")
+            windowManager.defaultDisplay
+        }
+        disp?.let { d ->
+            val cur = d.mode
+            var bestId = cur.modeId
+            var maxHz = cur.refreshRate
+            for (m in d.supportedModes) {
+                if (m.physicalWidth == cur.physicalWidth && m.physicalHeight == cur.physicalHeight && m.refreshRate > maxHz) {
+                    maxHz = m.refreshRate
+                    bestId = m.modeId
+                }
+            }
+            if (bestId != cur.modeId) {
+                val lp = window.attributes
+                lp.preferredDisplayModeId = bestId
+                window.attributes = lp
+            }
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        enableHighRefreshRate()
         window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
         MotionSystem.syncPreferences(this)
         val prefs = getSharedPreferences("jidu_prefs", MODE_PRIVATE)
         Lamp.sshPassword = prefs.getString("ssh_password", "") ?: ""
         setContent {
-            val sfFont = FontFamily(Font(R.font.sf))
+            val sfFont = remember { FontFamily(Font(R.font.sf)) }
             val baseTypo = MaterialTheme.typography
             MaterialTheme(
                 colorScheme = darkColorScheme(
@@ -131,16 +179,43 @@ class Entry : ComponentActivity() {
                     labelSmall = baseTypo.labelSmall.copy(fontFamily = sfFont)
                 )
             ) {
-                val appState = remember { JiduState(this@Entry, prefs) }
-                JiduRootShell(appState, sfFont)
+                val appState = remember { JiduState(this@Entry, prefs).also { appStateRef = it } }
+                JiduRootShell(
+                    state = appState,
+                    sfFont = sfFont,
+                    onResumeFrameMonitor = {
+                        if (!frameMonitorRunning) {
+                            frameMonitorRunning = true
+                            lastFrameNs = 0L
+                            Choreographer.getInstance().postFrameCallback(frameCallback)
+                        }
+                    },
+                    onPauseFrameMonitor = {
+                        frameMonitorRunning = false
+                        Choreographer.getInstance().removeFrameCallback(frameCallback)
+                    }
+                )
             }
         }
+    }
+
+    override fun onDestroy() {
+        frameMonitorRunning = false
+        Choreographer.getInstance().removeFrameCallback(frameCallback)
+        appStateRef?.dispose()
+        appStateRef = null
+        super.onDestroy()
     }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun JiduRootShell(state: JiduState, sfFont: FontFamily) {
+private fun JiduRootShell(
+    state: JiduState,
+    sfFont: FontFamily,
+    onResumeFrameMonitor: () -> Unit,
+    onPauseFrameMonitor: () -> Unit
+) {
     val scope = rememberCoroutineScope()
     val pagerState = rememberPagerState(initialPage = 0, pageCount = { 5 })
     val tabHistory = remember { mutableStateListOf<Int>() }
@@ -151,11 +226,11 @@ private fun JiduRootShell(state: JiduState, sfFont: FontFamily) {
     val fmScroll = rememberLazyListState()
     val ctrlScroll = rememberLazyListState()
 
-    var backProgress by remember { mutableFloatStateOf(0f) }
+    val contentLayer = rememberGraphicsLayer()
+    val backProgress = remember { mutableFloatStateOf(0f) }
     var dockEntered by remember { mutableStateOf(false) }
     var reselectTick by remember { mutableStateOf(-1 to 0) }
-    var prevFrac by remember { mutableFloatStateOf(0f) }
-    var pagerVelocity by remember { mutableFloatStateOf(0f) }
+    val pagerVelocity = remember { mutableFloatStateOf(0f) }
 
     DisposableEffect(state.activity) {
         val observer = LifecycleEventObserver { _, event ->
@@ -163,13 +238,20 @@ private fun JiduRootShell(state: JiduState, sfFont: FontFamily) {
                 Lifecycle.Event.ON_RESUME -> {
                     state.isAppForeground = true
                     MotionSystem.syncPreferences(state.activity)
+                    onResumeFrameMonitor()
                 }
-                Lifecycle.Event.ON_PAUSE -> state.isAppForeground = false
+                Lifecycle.Event.ON_PAUSE -> {
+                    state.isAppForeground = false
+                    onPauseFrameMonitor()
+                }
                 else -> {}
             }
         }
         state.activity.lifecycle.addObserver(observer)
-        onDispose { state.activity.lifecycle.removeObserver(observer) }
+        onDispose {
+            state.activity.lifecycle.removeObserver(observer)
+            onPauseFrameMonitor()
+        }
     }
 
     LaunchedEffect(Unit) {
@@ -177,25 +259,27 @@ private fun JiduRootShell(state: JiduState, sfFont: FontFamily) {
         if (state.isJailbroken) state.verify()
     }
 
-    val rawFrac by remember {
-        derivedStateOf {
-            (pagerState.currentPage + pagerState.currentPageOffsetFraction).coerceIn(0f, 4f)
-        }
+    LaunchedEffect(pagerState) {
+        var prev = pagerState.currentPage + pagerState.currentPageOffsetFraction
+        var lastMoveMs = 0L
+        snapshotFlow { pagerState.currentPage + pagerState.currentPageOffsetFraction }
+            .collect { frac ->
+                val d = abs(frac - prev)
+                prev = frac
+                if (d > 0.0005f) {
+                    val v = (d * 11f).coerceIn(0f, 1f)
+                    pagerVelocity.floatValue = v
+                    lastMoveMs = System.currentTimeMillis()
+                }
+                if (pagerState.currentPageOffsetFraction == 0f || System.currentTimeMillis() - lastMoveMs > 45L) {
+                    pagerVelocity.floatValue = 0f
+                }
+            }
     }
-    LaunchedEffect(rawFrac) {
-        val d = abs(rawFrac - prevFrac)
-        pagerVelocity = (d * 10f).coerceIn(0f, 1f)
-        prevFrac = rawFrac
-        if (d > 0.001f) {
-            delay(50)
-            pagerVelocity = 0f
-        }
+
+    LaunchedEffect(pagerState.isScrollInProgress) {
+        if (!pagerState.isScrollInProgress) pagerVelocity.floatValue = 0f
     }
-    val smoothVel by animateFloatAsState(
-        targetValue = pagerVelocity,
-        animationSpec = tween(90),
-        label = "pVel"
-    )
 
     LaunchedEffect(pagerState.currentPage) {
         val cur = pagerState.currentPage
@@ -204,7 +288,7 @@ private fun JiduRootShell(state: JiduState, sfFont: FontFamily) {
             if (tabHistory.size > 12) tabHistory.removeAt(0)
             lastRecordedTab = cur
         }
-        delay(120)
+        delay(80)
         if (cur == 2) {
             if (state.devices.isEmpty() && !state.loadingDevices) state.loadDevices()
             if (state.fwRules.isEmpty() && !state.loadingFw) state.loadFwAndRedir()
@@ -230,13 +314,13 @@ private fun JiduRootShell(state: JiduState, sfFont: FontFamily) {
 
     PredictiveBackHandler(enabled = pagerState.currentPage != 0 || tabHistory.isNotEmpty()) { flow: Flow<BackEventCompat> ->
         try {
-            flow.collect { ev -> backProgress = ev.progress }
-            backProgress = 0f
+            flow.collect { ev -> backProgress.floatValue = ev.progress }
+            backProgress.floatValue = 0f
             val prev = if (tabHistory.isNotEmpty()) tabHistory.removeAt(tabHistory.lastIndex) else 0
             lastRecordedTab = prev
             pagerState.animateScrollToPage(prev, animationSpec = MotionSystem.spatialSpring())
         } catch (e: CancellationException) {
-            backProgress = 0f
+            backProgress.floatValue = 0f
             throw e
         }
     }
@@ -247,7 +331,7 @@ private fun JiduRootShell(state: JiduState, sfFont: FontFamily) {
     val contentTop = topInset + 68.dp
     val contentBottom = if (imeVisible) 16.dp else (botInset + 88.dp)
 
-    val parallaxY by remember {
+    val activeScrollOffset by remember {
         derivedStateOf {
             val active = when (pagerState.currentPage) {
                 0 -> homeScroll
@@ -256,75 +340,83 @@ private fun JiduRootShell(state: JiduState, sfFont: FontFamily) {
                 4 -> ctrlScroll
                 else -> homeScroll
             }
-            if (active.firstVisibleItemIndex == 0) -(active.firstVisibleItemScrollOffset * 0.06f).coerceAtMost(14f) else -14f
+            if (active.firstVisibleItemIndex == 0) -(active.firstVisibleItemScrollOffset * 0.05f).coerceAtMost(12f) else -12f
         }
     }
 
-    val sectionNames = listOf("Overview", "Terminal", "Network", "Files", "Controls")
-    val dockIcons = listOf(
-        Icons.Rounded.Bolt,
-        Icons.Rounded.Terminal,
-        Icons.Rounded.Wifi,
-        Icons.Rounded.Folder,
-        Icons.Rounded.Tune
-    )
+    val sectionNames = remember { listOf("Overview", "Terminal", "Network", "Files", "Controls") }
+    val dockIcons = remember {
+        listOf(
+            Icons.Rounded.Bolt,
+            Icons.Rounded.Terminal,
+            Icons.Rounded.Wifi,
+            Icons.Rounded.Folder,
+            Icons.Rounded.Tune
+        )
+    }
 
     Box(modifier = Modifier.fillMaxSize().background(ThemeTokens.BgRoot)) {
         HorizontalPager(
             state = pagerState,
-            beyondViewportPageCount = 4,
+            beyondViewportPageCount = 1,
             flingBehavior = PagerDefaults.flingBehavior(
                 state = pagerState,
                 snapAnimationSpec = MotionSystem.spatialSpring()
             ),
             modifier = Modifier
                 .fillMaxSize()
+                .drawWithContent {
+                    if (size.width >= 1f && size.height >= 1f) {
+                        contentLayer.record {
+                            this@drawWithContent.drawContent()
+                        }
+                        drawLayer(contentLayer)
+                    } else {
+                        drawContent()
+                    }
+                }
                 .graphicsLayer {
-                    if (backProgress > 0f && !MotionSystem.reducedMotion) {
-                        val s = 1f - backProgress * 0.06f
+                    val bp = backProgress.floatValue
+                    if (bp > 0f && !MotionSystem.reducedMotion) {
+                        val s = 1f - bp * 0.055f
                         scaleX = s
                         scaleY = s
-                        translationX = backProgress * 36.dp.toPx()
+                        translationX = bp * 32.dp.toPx()
                     }
                 }
         ) { page ->
-            val pageOffset = ((pagerState.currentPage - page) + pagerState.currentPageOffsetFraction)
-            val absOff = abs(pageOffset).coerceIn(0f, 1f)
+            val isActive = pagerState.currentPage == page && state.isAppForeground
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer {
                         if (!MotionSystem.reducedMotion) {
-                            val s = 1f - absOff * 0.025f
+                            val off = abs((pagerState.currentPage - page) + pagerState.currentPageOffsetFraction).coerceIn(0f, 1f)
+                            val s = 1f - off * 0.022f
                             scaleX = s
                             scaleY = s
-                            alpha = 1f - absOff * 0.16f
+                            alpha = 1f - off * 0.14f
                         }
                     }
-                    .directionalMotionBlur(velocityX = smoothVel * 0.8f, maxDp = 5f)
+                    .directionalMotionBlur(
+                        velocityXProvider = { pagerVelocity.floatValue * 0.75f },
+                        maxDp = 5f
+                    )
             ) {
                 when (page) {
-                    0 -> OverviewScreen(state, homeScroll, contentTop, contentBottom)
-                    1 -> TerminalScreen(state, contentTop, contentBottom)
-                    2 -> NetworkScreen(state, netScroll, contentTop, contentBottom)
-                    3 -> FilesScreen(state, fmScroll, contentTop, contentBottom)
-                    else -> ControlsScreen(state, ctrlScroll, contentTop, contentBottom)
+                    0 -> OverviewScreen(state, homeScroll, isActive, contentTop, contentBottom)
+                    1 -> TerminalScreen(state, isActive, contentTop, contentBottom)
+                    2 -> NetworkScreen(state, netScroll, isActive, contentTop, contentBottom)
+                    3 -> FilesScreen(state, fmScroll, isActive, contentTop, contentBottom)
+                    else -> ControlsScreen(state, ctrlScroll, isActive, contentTop, contentBottom)
                 }
             }
         }
 
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(topInset + 66.dp)
-                .align(Alignment.TopCenter)
-                .background(
-                    Brush.verticalGradient(
-                        0f to ThemeTokens.BgRoot,
-                        0.68f to ThemeTokens.BgRoot.copy(alpha = 0.88f),
-                        1f to Color.Transparent
-                    )
-                )
+        TopAtmosphericEdge(
+            topInset = topInset,
+            contentLayer = contentLayer,
+            modifier = Modifier.align(Alignment.TopCenter)
         )
 
         Row(
@@ -334,7 +426,7 @@ private fun JiduRootShell(state: JiduState, sfFont: FontFamily) {
                 .statusBarsPadding()
                 .height(54.dp)
                 .padding(horizontal = 16.dp)
-                .graphicsLayer { translationY = parallaxY * 0.25f },
+                .graphicsLayer { translationY = activeScrollOffset * 0.25f },
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
@@ -342,8 +434,8 @@ private fun JiduRootShell(state: JiduState, sfFont: FontFamily) {
                 AnimatedContent(
                     targetState = sectionNames[pagerState.currentPage],
                     transitionSpec = {
-                        (slideInVertically(MotionSystem.spatialSpring()) { it / 2 } + fadeIn(tween(170)) + scaleIn(initialScale = 0.94f)) togetherWith
-                            (slideOutVertically(tween(140)) { -it / 2 } + fadeOut(tween(130)) + scaleOut(targetScale = 0.96f))
+                        (slideInVertically(MotionSystem.spatialSpring()) { it / 2 } + fadeIn(tween(150)) + scaleIn(initialScale = 0.94f)) togetherWith
+                            (slideOutVertically(tween(130)) { -it / 2 } + fadeOut(tween(120)) + scaleOut(targetScale = 0.96f))
                     },
                     label = "hdrTitle"
                 ) { label ->
@@ -362,7 +454,7 @@ private fun JiduRootShell(state: JiduState, sfFont: FontFamily) {
                     .height(36.dp)
                     .shadow(8.dp, RoundedCornerShape(18.dp))
                     .clip(RoundedCornerShape(18.dp))
-                    .background(ThemeTokens.SurfaceElevated)
+                    .background(ThemeTokens.Surface2)
                     .border(0.8.dp, ThemeTokens.BorderHair, RoundedCornerShape(18.dp))
                     .padding(horizontal = 5.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -377,7 +469,7 @@ private fun JiduRootShell(state: JiduState, sfFont: FontFamily) {
                 ) {
                     PulseStatusDot(
                         color = if (state.isVerified) ThemeTokens.RootGreen else if (state.verifying || state.isJailbroken) ThemeTokens.WarmAmber else ThemeTokens.SystemRed,
-                        active = state.isVerified || state.verifying
+                        active = state.isAppForeground && (state.isVerified || state.verifying)
                     )
                 }
                 val st = state.updateState
@@ -407,8 +499,8 @@ private fun JiduRootShell(state: JiduState, sfFont: FontFamily) {
 
         AnimatedVisibility(
             visible = state.banner != null,
-            enter = slideInVertically(MotionSystem.bouncySpring()) { -it } + fadeIn(tween(170)),
-            exit = slideOutVertically(tween(150)) { -it } + fadeOut(tween(140)),
+            enter = slideInVertically(MotionSystem.bouncySpring()) { -it } + fadeIn(tween(150)),
+            exit = slideOutVertically(tween(140)) { -it } + fadeOut(tween(120)),
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .statusBarsPadding()
@@ -419,7 +511,7 @@ private fun JiduRootShell(state: JiduState, sfFont: FontFamily) {
                     modifier = Modifier
                         .shadow(12.dp, RoundedCornerShape(18.dp))
                         .clip(RoundedCornerShape(18.dp))
-                        .background(ThemeTokens.SurfaceElevated)
+                        .background(ThemeTokens.Surface2)
                         .border(0.8.dp, ThemeTokens.BorderStrong, RoundedCornerShape(18.dp))
                         .clickable { state.banner = null }
                         .padding(horizontal = 14.dp, vertical = 8.dp),
@@ -439,10 +531,11 @@ private fun JiduRootShell(state: JiduState, sfFont: FontFamily) {
         FloatingDockBar(
             icons = dockIcons,
             currentPage = pagerState.currentPage,
-            pageFraction = rawFrac,
+            pageFractionProvider = { (pagerState.currentPage + pagerState.currentPageOffsetFraction).coerceIn(0f, 4f) },
+            dragVelocityProvider = { pagerVelocity.floatValue },
             visible = dockEntered && !imeVisible && !state.termExpanded,
-            dragVelocity = smoothVel,
             reselectTick = reselectTick,
+            contentLayer = contentLayer,
             onSelect = { idx ->
                 if (pagerState.currentPage == idx) {
                     reselectTick = idx to (reselectTick.second + 1)
@@ -507,7 +600,7 @@ private fun JiduRootShell(state: JiduState, sfFont: FontFamily) {
                         val ip = dev.ip.replace(Regex("[^0-9.]"), "")
                         val clean = "iptables -D FORWARD -d $ip -m hashlimit --hashlimit-name jidu_${ip.replace(".", "_")} --hashlimit-above 1kb/s --hashlimit-mode dstip -j ACCEPT 2>/dev/null || true; iptables -D FORWARD -d $ip -j DROP 2>/dev/null || true; "
                         val apply = if (rate == "0") "echo cleared" else "iptables -I FORWARD 1 -d $ip -j DROP && iptables -I FORWARD 1 -d $ip -m hashlimit --hashlimit-name jidu_${ip.replace(".", "_")} --hashlimit-above $rate --hashlimit-mode dstip -j ACCEPT 2>&1"
-                        Thread {
+                        state.runIo {
                             try {
                                 val res = Lamp.ssh(state.targetHost, clean + apply)
                                 state.activity.runOnUiThread {
@@ -515,7 +608,7 @@ private fun JiduRootShell(state: JiduState, sfFont: FontFamily) {
                                     state.showBanner("${dev.name} limit: $lbl", ThemeTokens.RootGreen)
                                 }
                             } catch (_: Exception) {}
-                        }.start()
+                        }
                         state.speedTarget = null
                     },
                     modifier = Modifier.fillMaxWidth()
@@ -590,13 +683,13 @@ private fun JiduRootShell(state: JiduState, sfFont: FontFamily) {
                     val sPt = port.replace(Regex("[^0-9]"), "")
                     if (sIp.isEmpty()) { blkShake += 1; return@JiduPillButton }
                     val cmd = if (sPt.isEmpty()) "iptables -I FORWARD 1 -d $sIp -j DROP 2>&1" else "iptables -I FORWARD 1 -d $sIp -p tcp --dport $sPt -j DROP 2>&1"
-                    Thread {
+                    state.runIo {
                         try {
                             Lamp.ssh(state.targetHost, cmd)
                             state.loadFwAndRedir()
                             state.showBanner("Blocked $sIp", ThemeTokens.SystemRed)
                         } catch (_: Exception) {}
-                    }.start()
+                    }
                     state.showBlockDialog = false
                 }
             )
@@ -626,13 +719,13 @@ private fun JiduRootShell(state: JiduState, sfFont: FontFamily) {
                 onClick = {
                     if (ep.isBlank() || ii.isBlank() || ip.isBlank()) { fwdShake += 1; return@JiduPillButton }
                     val cmd = "uci add firewall redirect >/dev/null && uci set firewall.@redirect[-1].src='wan' && uci set firewall.@redirect[-1].proto='tcp' && uci set firewall.@redirect[-1].src_dport='$ep' && uci set firewall.@redirect[-1].dest='lan' && uci set firewall.@redirect[-1].dest_ip='$ii' && uci set firewall.@redirect[-1].dest_port='$ip' && uci set firewall.@redirect[-1].target='DNAT' && uci commit firewall && /etc/init.d/firewall reload 2>&1"
-                    Thread {
+                    state.runIo {
                         try {
                             val r = Lamp.ssh(state.targetHost, cmd)
                             state.activity.runOnUiThread { state.netOut = r.ifEmpty { "Added" } }
                             state.showBanner("Forward $ep -> $ii:$ip added", ThemeTokens.RootGreen)
                         } catch (_: Exception) {}
-                    }.start()
+                    }
                     state.showFwdDialog = false
                 }
             )
@@ -664,7 +757,7 @@ private fun JiduRootShell(state: JiduState, sfFont: FontFamily) {
                     val raw = dst.trim()
                     if (raw.isEmpty()) { redirShake += 1; return@JiduPillButton }
                     val match = if (src.trim().equals("ALL", true)) "-i br-lan" else "-s ${src.replace(Regex("[^0-9.]"), "")}"
-                    Thread {
+                    state.runIo {
                         try {
                             var h = raw; var p = sp
                             if (raw.startsWith("http://") || raw.startsWith("https://")) {
@@ -695,7 +788,7 @@ private fun JiduRootShell(state: JiduState, sfFont: FontFamily) {
                         } catch (e: Exception) {
                             state.activity.runOnUiThread { state.netOut = "[err] ${e.message}" }
                         }
-                    }.start()
+                    }
                     state.showRedirDialog = false
                 }
             )
@@ -761,13 +854,13 @@ private fun JiduRootShell(state: JiduState, sfFont: FontFamily) {
                     onClick = {
                         val b64 = Base64.encodeToString(text.toByteArray(StandardCharsets.UTF_8), Base64.NO_WRAP)
                         val safe = path.replace("'", "'\\''")
-                        Thread {
+                        state.runIo {
                             try {
                                 Lamp.ssh(state.targetHost, "echo '$b64' | base64 -d > '$safe' 2>&1")
                                 state.loadDir(state.fmPath)
                                 state.showBanner("Saved $path", ThemeTokens.RootGreen)
                             } catch (_: Exception) {}
-                        }.start()
+                        }
                         state.editingFile = null
                     }
                 )
@@ -856,7 +949,7 @@ private fun JiduRootShell(state: JiduState, sfFont: FontFamily) {
                 onClick = {
                     if (pw.isEmpty()) { pwShake += 1; return@JiduPillButton }
                     val safe = pw.replace("'", "'\\''")
-                    Thread {
+                    state.runIo {
                         try {
                             val r = Lamp.ssh(state.targetHost, "printf '%s\\n%s\\n' '$safe' '$safe' | passwd root 2>&1")
                             state.activity.runOnUiThread {
@@ -864,7 +957,7 @@ private fun JiduRootShell(state: JiduState, sfFont: FontFamily) {
                                 state.showBanner("Root password updated", ThemeTokens.RootGreen)
                             }
                         } catch (_: Exception) {}
-                    }.start()
+                    }
                     state.showRootPwDialog = false
                 }
             )
