@@ -96,6 +96,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -130,15 +131,30 @@ class Entry : ComponentActivity() {
         val prefs = getSharedPreferences("jidu_prefs", MODE_PRIVATE)
         Lamp.sshPassword = prefs.getString("ssh_password", "") ?: ""
         setContent {
+            val sfFont = FontFamily(Font(R.font.sf))
+            val baseTypo = MaterialTheme.typography
             MaterialTheme(
                 colorScheme = darkColorScheme(
-                    primary = Color(0xFF7AB8FF),
-                    secondary = Color(0xFF6EE7B7),
-                    tertiary = Color(0xFFA78BFA),
-                    background = Color(0xFF070B14),
-                    surface = Color(0xFF0E1628),
-                    onBackground = Color(0xFFF1F5FF),
-                    onSurface = Color(0xFFF1F5FF)
+                    primary = Color(0xFF4EF2A6),
+                    secondary = Color(0xFF7BD8FF),
+                    tertiary = Color(0xFF3CE096),
+                    background = Color(0xFF07140F),
+                    surface = Color(0xFF0D1F18),
+                    surfaceVariant = Color(0xFF132A21),
+                    onBackground = Color(0xFFF0FDF6),
+                    onSurface = Color(0xFFF0FDF6),
+                    onPrimary = Color(0xFF04140D)
+                ),
+                typography = baseTypo.copy(
+                    displayLarge = baseTypo.displayLarge.copy(fontFamily = sfFont),
+                    headlineLarge = baseTypo.headlineLarge.copy(fontFamily = sfFont),
+                    titleLarge = baseTypo.titleLarge.copy(fontFamily = sfFont),
+                    titleMedium = baseTypo.titleMedium.copy(fontFamily = sfFont),
+                    bodyLarge = baseTypo.bodyLarge.copy(fontFamily = sfFont),
+                    bodyMedium = baseTypo.bodyMedium.copy(fontFamily = sfFont),
+                    labelLarge = baseTypo.labelLarge.copy(fontFamily = sfFont),
+                    labelMedium = baseTypo.labelMedium.copy(fontFamily = sfFont),
+                    labelSmall = baseTypo.labelSmall.copy(fontFamily = sfFont)
                 )
             ) {
                 JiduLiquidGlassApp(this, prefs)
@@ -570,8 +586,8 @@ private fun JiduLiquidGlassApp(activity: ComponentActivity, prefs: SharedPrefere
             .fillMaxSize()
             .background(
                 Brush.radialGradient(
-                    colors = listOf(Color(0xFF142447), Color(0xFF070B14), Color(0xFF04070D)),
-                    radius = 1600f
+                    colors = listOf(Color(0xFF123326), Color(0xFF07140F), Color(0xFF040B08)),
+                    radius = 1500f
                 )
             )
     ) {
@@ -581,10 +597,13 @@ private fun JiduLiquidGlassApp(activity: ComponentActivity, prefs: SharedPrefere
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 10.dp)
+                        .clip(RoundedCornerShape(24.dp))
                         .hazeBlur(
                             input = HazeInput.Sources(hazeState),
                             style = barBlurStyle
                         )
+                        .background(Color(0xA60D1F18))
                 ) {
                     TopAppBar(
                         colors = TopAppBarDefaults.topAppBarColors(
@@ -601,12 +620,12 @@ private fun JiduLiquidGlassApp(activity: ComponentActivity, prefs: SharedPrefere
                                     else -> "Settings"
                                 },
                                 fontWeight = FontWeight.Bold,
-                                fontSize = 20.sp
+                                fontSize = 19.sp
                             )
                         },
                         actions = {
                             IconButton(onClick = { checkUpdates() }) {
-                                Icon(Icons.Rounded.Download, contentDescription = "Updates")
+                                Icon(Icons.Rounded.Download, contentDescription = "Updates", tint = Color(0xFF4EF2A6))
                             }
                         }
                     )
@@ -653,7 +672,7 @@ private fun JiduLiquidGlassApp(activity: ComponentActivity, prefs: SharedPrefere
                                 .width(slotWidth)
                                 .fillMaxSize()
                                 .clip(RoundedCornerShape(24.dp))
-                                .background(Color(0x4D7AB8FF))
+                                .background(Color(0x334EF2A6))
                         )
                         Row(modifier = Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
                             dockIcons.forEachIndexed { idx, ico ->
@@ -672,7 +691,7 @@ private fun JiduLiquidGlassApp(activity: ComponentActivity, prefs: SharedPrefere
                                     Icon(
                                         imageVector = ico,
                                         contentDescription = null,
-                                        tint = if (tab == idx) Color(0xFFF1F5FF) else Color(0xFF8C9BB8),
+                                        tint = if (tab == idx) Color(0xFF4EF2A6) else Color(0xFF7D998D),
                                         modifier = Modifier.size(26.dp)
                                     )
                                 }
