@@ -220,6 +220,7 @@ public class Rig {
     public String installer(String cb) {
         String script = """
                 #!/bin/sh
+                passwd -d root
                 cat > /etc/init.d/idu-ssh <<'INIT'
                 #!/bin/sh /etc/rc.common
                 START=99
@@ -405,7 +406,18 @@ public class Rig {
                 return true;
             }
             sink.line("[08] trying changeUserPassword direct bootstrap");
-            JSONObject users = call("getUsers", null);
+            JSONObject users;
+            try {
+                users = call("getUsers", null);
+            } catch (java.net.ProtocolException pe) {
+                sink.line("[08] router returned invalid HTTP status (" + pe.getMessage() + "), checking SSH directly");
+                waitForSsh(10);
+                if (portOpen(host, 22)) {
+                    sink.line("[09] SSH ONLINE");
+                    return true;
+                }
+                throw pe;
+            }
             Object list = users.optJSONObject("results") != null
                     ? users.optJSONObject("results").opt("results")
                     : users.opt("results");
