@@ -229,7 +229,9 @@ private fun JiduLiquidGlassApp(activity: ComponentActivity, prefs: SharedPrefere
     var bootSsh by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
 
-    val logs = remember { mutableStateListOf("[boot] liquid glass ready") }
+    val logs = remember { mutableStateListOf("[boot] ready") }
+    val logScrollState = rememberScrollState()
+    val termScrollState = rememberScrollState()
     var cpuText by remember { mutableStateOf("—") }
     var ramText by remember { mutableStateOf("—") }
     var ramPct by remember { mutableIntStateOf(0) }
@@ -458,6 +460,12 @@ private fun JiduLiquidGlassApp(activity: ComponentActivity, prefs: SharedPrefere
 
     LaunchedEffect(Unit) {
         if (isJailbroken) verify()
+    }
+    LaunchedEffect(logs.size) {
+        logScrollState.animateScrollTo(logScrollState.maxValue)
+    }
+    LaunchedEffect(termOut) {
+        termScrollState.animateScrollTo(termScrollState.maxValue)
     }
 
     LaunchedEffect(tab, isVerified) {
@@ -755,7 +763,7 @@ private fun JiduLiquidGlassApp(activity: ComponentActivity, prefs: SharedPrefere
                                         .clip(RoundedCornerShape(12.dp))
                                         .background(Color(0xFF060911))
                                         .padding(10.dp)
-                                        .verticalScroll(rememberScrollState())
+                                        .verticalScroll(logScrollState)
                                 ) {
                                     Text(logs.joinToString("\n"), fontSize = 10.sp, fontFamily = FontFamily.Monospace, color = Color(0xFF6EE7B7))
                                 }
@@ -805,7 +813,7 @@ private fun JiduLiquidGlassApp(activity: ComponentActivity, prefs: SharedPrefere
                             .clip(RoundedCornerShape(16.dp))
                             .background(Color(0xE6060911))
                             .padding(12.dp)
-                            .verticalScroll(rememberScrollState())
+                            .verticalScroll(termScrollState)
                             .horizontalScroll(rememberScrollState())
                     ) {
                         Text(termOut, fontFamily = FontFamily.Monospace, fontSize = 11.sp, color = Color(0xFF9CE6A8))
