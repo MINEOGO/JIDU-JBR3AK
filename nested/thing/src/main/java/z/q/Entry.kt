@@ -20,11 +20,15 @@ import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -76,6 +80,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -580,29 +585,26 @@ private fun JiduLiquidGlassApp(activity: ComponentActivity, prefs: SharedPrefere
                             input = HazeInput.Sources(hazeState),
                             style = barBlurStyle
                         )
-                        .background(Color(0x99070B14))
                 ) {
                     TopAppBar(
+                        colors = TopAppBarDefaults.topAppBarColors(
+                            containerColor = Color.Transparent,
+                            scrolledContainerColor = Color.Transparent
+                        ),
                         title = {
-                            Column {
-                                Text(
-                                    text = when (tab) {
-                                        0 -> "airfiber jbr3ak"
-                                        1 -> "Terminal"
-                                        2 -> "Network"
-                                        3 -> "Files"
-                                        else -> "Settings"
-                                    },
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 19.sp
-                                )
-                                Text(targetHost, fontSize = 11.sp, color = Color(0xFFA3B1CC), fontFamily = FontFamily.Monospace)
-                            }
+                            Text(
+                                text = when (tab) {
+                                    0 -> "Home"
+                                    1 -> "Terminal"
+                                    2 -> "Network"
+                                    3 -> "Files"
+                                    else -> "Settings"
+                                },
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 20.sp
+                            )
                         },
                         actions = {
-                            IconButton(onClick = { saveShot(activity, rootView, ::log) }) {
-                                Icon(Icons.Rounded.CameraAlt, contentDescription = "Screenshot")
-                            }
                             IconButton(onClick = { checkUpdates() }) {
                                 Icon(Icons.Rounded.Download, contentDescription = "Updates")
                             }
@@ -611,27 +613,71 @@ private fun JiduLiquidGlassApp(activity: ComponentActivity, prefs: SharedPrefere
                 }
             },
             bottomBar = {
+                val dockIcons = listOf(
+                    Icons.Rounded.Bolt,
+                    Icons.Rounded.Terminal,
+                    Icons.Rounded.Wifi,
+                    Icons.Rounded.Folder,
+                    Icons.Rounded.Settings
+                )
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .navigationBarsPadding()
-                        .padding(horizontal = 16.dp, vertical = 10.dp)
+                        .padding(horizontal = 18.dp, vertical = 12.dp)
                 ) {
-                    NavigationBar(
-                        containerColor = Color(0xB80E1628),
+                    BoxWithConstraints(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(28.dp))
+                            .height(60.dp)
+                            .clip(RoundedCornerShape(30.dp))
                             .hazeBlur(
                                 input = HazeInput.Sources(hazeState),
                                 style = barBlurStyle
                             )
+                            .background(Color(0x990B1222))
+                            .padding(horizontal = 6.dp, vertical = 6.dp)
                     ) {
-                        NavigationBarItem(selected = tab == 0, onClick = { tab = 0 }, icon = { Icon(Icons.Rounded.Bolt, null) }, label = { Text("Home") })
-                        NavigationBarItem(selected = tab == 1, onClick = { tab = 1 }, icon = { Icon(Icons.Rounded.Terminal, null) }, label = { Text("Shell") })
-                        NavigationBarItem(selected = tab == 2, onClick = { tab = 2; if (devices.isEmpty()) loadDevices() }, icon = { Icon(Icons.Rounded.Wifi, null) }, label = { Text("Net") })
-                        NavigationBarItem(selected = tab == 3, onClick = { tab = 3; if (fmDirs.isEmpty() && fmFiles.isEmpty()) loadDir(fmPath) }, icon = { Icon(Icons.Rounded.Folder, null) }, label = { Text("Files") })
-                        NavigationBarItem(selected = tab == 4, onClick = { tab = 4 }, icon = { Icon(Icons.Rounded.Settings, null) }, label = { Text("More") })
+                        val slotWidth = maxWidth / dockIcons.size
+                        val indicatorX by animateDpAsState(
+                            targetValue = slotWidth * tab,
+                            animationSpec = spring(
+                                dampingRatio = Spring.DampingRatioLowBouncy,
+                                stiffness = Spring.StiffnessMediumLow
+                            ),
+                            label = "dockIndicator"
+                        )
+                        Box(
+                            modifier = Modifier
+                                .padding(start = indicatorX)
+                                .width(slotWidth)
+                                .fillMaxSize()
+                                .clip(RoundedCornerShape(24.dp))
+                                .background(Color(0x4D7AB8FF))
+                        )
+                        Row(modifier = Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
+                            dockIcons.forEachIndexed { idx, ico ->
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxSize()
+                                        .clip(RoundedCornerShape(24.dp))
+                                        .clickable {
+                                            tab = idx
+                                            if (idx == 2 && devices.isEmpty()) loadDevices()
+                                            if (idx == 3 && fmDirs.isEmpty() && fmFiles.isEmpty()) loadDir(fmPath)
+                                        }
+                                ) {
+                                    Icon(
+                                        imageVector = ico,
+                                        contentDescription = null,
+                                        tint = if (tab == idx) Color(0xFFF1F5FF) else Color(0xFF8C9BB8),
+                                        modifier = Modifier.size(26.dp)
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
