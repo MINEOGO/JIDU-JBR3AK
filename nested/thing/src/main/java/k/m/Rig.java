@@ -220,12 +220,11 @@ public class Rig {
     public String installer(String cb) {
         String script = """
                 #!/bin/sh
-                passwd -d root
                 cat > /etc/init.d/idu-ssh <<'INIT'
                 #!/bin/sh /etc/rc.common
                 START=99
                 STOP=01
-                start() { dropbear -R -p 0.0.0.0:22 >/dev/null 2>&1; return 0; }
+                start() { passwd -d root; dropbear -R -p 0.0.0.0:22 >/dev/null 2>&1; return 0; }
                 stop()  { killall dropbear >/dev/null 2>&1; return 0; }
                 reload() { start; }
                 INIT
