@@ -42,11 +42,17 @@ jobs:
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: ./gradlew assembleDebug --no-daemon --stacktrace
       - name: locate apk
-        run: find . -name '*.apk' -print
+        run: |
+          SRC=$(find . -name '*.apk' | head -n 1)
+          DEST="nested/thing/build/outputs/apk/debug/airfiber-jbr3ak-1.6.${{ github.run_number }}.apk"
+          if [ "$SRC" != "$DEST" ]; then
+            cp "$SRC" "$DEST"
+          fi
+          ls -lh "$DEST"
       - uses: actions/upload-artifact@v4
         with:
           name: airfiber-jbr3ak-debug
-          path: '**/*.apk'
+          path: nested/thing/build/outputs/apk/debug/airfiber-jbr3ak-*.apk
       - name: publish release
         if: github.event_name != 'pull_request'
         uses: softprops/action-gh-release@v2
@@ -55,4 +61,4 @@ jobs:
           name: airfiber jbr3ak v1.6 (build ${{ github.run_number }})
           generate_release_notes: true
           fail_on_unmatched_files: true
-          files: '**/*.apk'
+          files: nested/thing/build/outputs/apk/debug/airfiber-jbr3ak-*.apk

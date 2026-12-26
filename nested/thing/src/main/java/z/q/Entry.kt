@@ -32,6 +32,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -58,9 +59,13 @@ import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -87,12 +92,9 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.FileProvider
 import com.wexpa.liquidglass.material3.Button
-import com.wexpa.liquidglass.material3.Card
-import com.wexpa.liquidglass.material3.FilterChip
 import com.wexpa.liquidglass.material3.IconButton
 import com.wexpa.liquidglass.material3.NavigationBar
 import com.wexpa.liquidglass.material3.NavigationBarItem
-import com.wexpa.liquidglass.material3.OutlinedButton
 import com.wexpa.liquidglass.material3.Scaffold
 import com.wexpa.liquidglass.material3.Switch
 import com.wexpa.liquidglass.material3.TopAppBar
@@ -556,40 +558,52 @@ private fun JiduLiquidGlassApp(activity: ComponentActivity, prefs: SharedPrefere
         Scaffold(
             containerColor = Color.Transparent,
             topBar = {
-                TopAppBar(
-                    title = {
-                        Column {
-                            Text(
-                                text = when (tab) {
-                                    0 -> "airfiber jbr3ak"
-                                    1 -> "Terminal"
-                                    2 -> "Network"
-                                    3 -> "Files"
-                                    else -> "Settings"
-                                },
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 19.sp
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(Color(0xE6070B14), Color(0x99070B14), Color.Transparent)
                             )
-                            Text(targetHost, fontSize = 11.sp, color = Color(0xFFA3B1CC), fontFamily = FontFamily.Monospace)
+                        )
+                ) {
+                    TopAppBar(
+                        title = {
+                            Column {
+                                Text(
+                                    text = when (tab) {
+                                        0 -> "airfiber jbr3ak"
+                                        1 -> "Terminal"
+                                        2 -> "Network"
+                                        3 -> "Files"
+                                        else -> "Settings"
+                                    },
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 19.sp
+                                )
+                                Text(targetHost, fontSize = 11.sp, color = Color(0xFFA3B1CC), fontFamily = FontFamily.Monospace)
+                            }
+                        },
+                        actions = {
+                            IconButton(onClick = { saveShot(activity, rootView, ::log) }) {
+                                Icon(Icons.Rounded.CameraAlt, contentDescription = "Screenshot")
+                            }
+                            IconButton(onClick = { checkUpdates() }) {
+                                Icon(Icons.Rounded.Download, contentDescription = "Updates")
+                            }
                         }
-                    },
-                    actions = {
-                        IconButton(onClick = { saveShot(activity, rootView, ::log) }) {
-                            Icon(Icons.Rounded.CameraAlt, contentDescription = "Screenshot")
-                        }
-                        IconButton(onClick = { checkUpdates() }) {
-                            Icon(Icons.Rounded.Download, contentDescription = "Updates")
-                        }
-                    }
-                )
+                    )
+                }
             },
             bottomBar = {
-                NavigationBar {
-                    NavigationBarItem(selected = tab == 0, onClick = { tab = 0 }, icon = { Icon(Icons.Rounded.Bolt, null) }, label = { Text("Home") })
-                    NavigationBarItem(selected = tab == 1, onClick = { tab = 1 }, icon = { Icon(Icons.Rounded.Terminal, null) }, label = { Text("Shell") })
-                    NavigationBarItem(selected = tab == 2, onClick = { tab = 2; if (devices.isEmpty()) loadDevices() }, icon = { Icon(Icons.Rounded.Wifi, null) }, label = { Text("Net") })
-                    NavigationBarItem(selected = tab == 3, onClick = { tab = 3; if (fmDirs.isEmpty() && fmFiles.isEmpty()) loadDir(fmPath) }, icon = { Icon(Icons.Rounded.Folder, null) }, label = { Text("Files") })
-                    NavigationBarItem(selected = tab == 4, onClick = { tab = 4 }, icon = { Icon(Icons.Rounded.Settings, null) }, label = { Text("More") })
+                Box(modifier = Modifier.fillMaxWidth().navigationBarsPadding()) {
+                    NavigationBar {
+                        NavigationBarItem(selected = tab == 0, onClick = { tab = 0 }, icon = { Icon(Icons.Rounded.Bolt, null) }, label = { Text("Home") })
+                        NavigationBarItem(selected = tab == 1, onClick = { tab = 1 }, icon = { Icon(Icons.Rounded.Terminal, null) }, label = { Text("Shell") })
+                        NavigationBarItem(selected = tab == 2, onClick = { tab = 2; if (devices.isEmpty()) loadDevices() }, icon = { Icon(Icons.Rounded.Wifi, null) }, label = { Text("Net") })
+                        NavigationBarItem(selected = tab == 3, onClick = { tab = 3; if (fmDirs.isEmpty() && fmFiles.isEmpty()) loadDir(fmPath) }, icon = { Icon(Icons.Rounded.Folder, null) }, label = { Text("Files") })
+                        NavigationBarItem(selected = tab == 4, onClick = { tab = 4 }, icon = { Icon(Icons.Rounded.Settings, null) }, label = { Text("More") })
+                    }
                 }
             }
         ) { padding ->
