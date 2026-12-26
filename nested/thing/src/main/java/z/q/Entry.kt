@@ -258,7 +258,7 @@ private fun JiduLiquidGlassApp(activity: ComponentActivity, prefs: SharedPrefere
     val logScrollState = rememberScrollState()
     val termScrollState = rememberScrollState()
     val hazeState = rememberHazeState()
-    val barBlurStyle = remember { HazeBlurStyle { blurRadius(22.dp) } }
+    val barBlurStyle = remember { HazeBlurStyle { blurRadius(10.dp) } }
     var cpuText by remember { mutableStateOf("—") }
     var ramText by remember { mutableStateOf("—") }
     var ramPct by remember { mutableIntStateOf(0) }
@@ -585,9 +585,8 @@ private fun JiduLiquidGlassApp(activity: ComponentActivity, prefs: SharedPrefere
         modifier = Modifier
             .fillMaxSize()
             .background(
-                Brush.radialGradient(
-                    colors = listOf(Color(0xFF123326), Color(0xFF07140F), Color(0xFF040B08)),
-                    radius = 1500f
+                Brush.linearGradient(
+                    colors = listOf(Color(0xFF154534), Color(0xFF071C15), Color(0xFF0C3A44))
                 )
             )
     ) {
@@ -661,8 +660,8 @@ private fun JiduLiquidGlassApp(activity: ComponentActivity, prefs: SharedPrefere
                         val indicatorX by animateDpAsState(
                             targetValue = slotWidth * tab,
                             animationSpec = spring(
-                                dampingRatio = Spring.DampingRatioLowBouncy,
-                                stiffness = Spring.StiffnessMediumLow
+                                dampingRatio = 0.80f,
+                                stiffness = 420f
                             ),
                             label = "dockIndicator"
                         )
