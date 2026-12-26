@@ -59,13 +59,23 @@ import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -88,17 +98,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.FileProvider
-import com.wexpa.liquidglass.Glass
-import com.wexpa.liquidglass.material3.Button
-import com.wexpa.liquidglass.material3.Card
-import com.wexpa.liquidglass.material3.FilterChip
-import com.wexpa.liquidglass.material3.IconButton
-import com.wexpa.liquidglass.material3.NavigationBar
-import com.wexpa.liquidglass.material3.NavigationBarItem
-import com.wexpa.liquidglass.material3.OutlinedButton
-import com.wexpa.liquidglass.material3.Scaffold
-import com.wexpa.liquidglass.material3.Switch
-import com.wexpa.liquidglass.material3.TopAppBar
 import kotlinx.coroutines.delay
 import org.json.JSONArray
 import org.json.JSONObject
@@ -623,7 +622,7 @@ private fun JiduLiquidGlassApp(activity: ComponentActivity, prefs: SharedPrefere
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     item {
-                        Card(glass = Glass.Identity, modifier = Modifier.fillMaxWidth()) {
+                        Card(modifier = Modifier.fillMaxWidth()) {
                             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
                                     Column {
@@ -666,7 +665,7 @@ private fun JiduLiquidGlassApp(activity: ComponentActivity, prefs: SharedPrefere
                     }
                     item {
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Card(glass = Glass.Identity, modifier = Modifier.weight(1f)) {
+                            Card(modifier = Modifier.weight(1f)) {
                                 Column(Modifier.padding(14.dp)) {
                                     Row(verticalAlignment = Alignment.CenterVertically) {
                                         Icon(Icons.Rounded.Memory, null, tint = Color(0xFF7AB8FF), modifier = Modifier.size(16.dp))
@@ -676,7 +675,7 @@ private fun JiduLiquidGlassApp(activity: ComponentActivity, prefs: SharedPrefere
                                     Text(cpuText, fontSize = 20.sp, fontWeight = FontWeight.Bold)
                                 }
                             }
-                            Card(glass = Glass.Identity, modifier = Modifier.weight(1f)) {
+                            Card(modifier = Modifier.weight(1f)) {
                                 Column(Modifier.padding(14.dp)) {
                                     Row(verticalAlignment = Alignment.CenterVertically) {
                                         Icon(Icons.Rounded.Bolt, null, tint = Color(0xFF6EE7B7), modifier = Modifier.size(16.dp))
@@ -692,7 +691,7 @@ private fun JiduLiquidGlassApp(activity: ComponentActivity, prefs: SharedPrefere
                     }
                     item {
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Card(glass = Glass.Identity, modifier = Modifier.weight(1f)) {
+                            Card(modifier = Modifier.weight(1f)) {
                                 Column(Modifier.padding(14.dp)) {
                                     Text("DOWNLOAD", fontSize = 10.sp, color = Color(0xFFA78BFA))
                                     Text(dlText, fontSize = 15.sp, fontWeight = FontWeight.Bold)
@@ -700,7 +699,7 @@ private fun JiduLiquidGlassApp(activity: ComponentActivity, prefs: SharedPrefere
                                     Text("Uptime: $uptimeText", fontSize = 11.sp, color = Color(0xFFA3B1CC))
                                 }
                             }
-                            Card(glass = Glass.Identity, modifier = Modifier.weight(1f)) {
+                            Card(modifier = Modifier.weight(1f)) {
                                 Column(Modifier.padding(14.dp)) {
                                     Text("UPLOAD", fontSize = 10.sp, color = Color(0xFFFCD34D))
                                     Text(ulText, fontSize = 15.sp, fontWeight = FontWeight.Bold)
@@ -711,7 +710,7 @@ private fun JiduLiquidGlassApp(activity: ComponentActivity, prefs: SharedPrefere
                         }
                     }
                     item {
-                        Card(glass = Glass.Identity, modifier = Modifier.fillMaxWidth()) {
+                        Card(modifier = Modifier.fillMaxWidth()) {
                             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                     Text("STORAGE", fontSize = 11.sp, color = Color(0xFFA3B1CC))
@@ -722,7 +721,7 @@ private fun JiduLiquidGlassApp(activity: ComponentActivity, prefs: SharedPrefere
                         }
                     }
                     item {
-                        Card(glass = Glass.Identity, modifier = Modifier.fillMaxWidth()) {
+                        Card(modifier = Modifier.fillMaxWidth()) {
                             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                 Text("UNLOCK", fontSize = 11.sp, color = Color(0xFFF87171), fontWeight = FontWeight.Bold)
                                 OutlinedTextField(value = urlInput, onValueChange = { urlInput = it }, label = { Text("Router URL") }, singleLine = true, modifier = Modifier.fillMaxWidth())
@@ -792,7 +791,7 @@ private fun JiduLiquidGlassApp(activity: ComponentActivity, prefs: SharedPrefere
                 ) {
                     Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         listOf("uname -a", "uptime", "free -m", "df -h", "ps", "ls /etc", "logread | tail -n 30").forEach { c ->
-                            FilterChip(glass = Glass.Identity, selected = false, onClick = {
+                            FilterChip(selected = false, onClick = {
                                 termOut += "\n$ $c\n"
                                 Thread {
                                     try {
@@ -844,7 +843,7 @@ private fun JiduLiquidGlassApp(activity: ComponentActivity, prefs: SharedPrefere
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     item {
-                        Card(glass = Glass.Identity, modifier = Modifier.fillMaxWidth()) {
+                        Card(modifier = Modifier.fillMaxWidth()) {
                             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
                                     Text("CONNECTED DEVICES (${devices.size})", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFF7AB8FF))
@@ -870,13 +869,13 @@ private fun JiduLiquidGlassApp(activity: ComponentActivity, prefs: SharedPrefere
                                                 Text(if (d.blocked) "BLOCKED" else "ONLINE", fontSize = 10.sp, color = if (d.blocked) Color(0xFFF87171) else Color(0xFF6EE7B7), fontWeight = FontWeight.Bold)
                                             }
                                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                                FilterChip(glass = Glass.Identity, selected = d.blocked, onClick = {
+                                                FilterChip(selected = d.blocked, onClick = {
                                                     val mac = d.mac.replace(Regex("[^0-9a-fA-F:]"), "")
                                                     val cmd = if (d.blocked) "iptables -D FORWARD -m mac --mac-source $mac -j DROP 2>&1 || true" else "iptables -I FORWARD 1 -m mac --mac-source $mac -j DROP 2>&1"
                                                     Thread { try { Lamp.ssh(targetHost, cmd); loadDevices() } catch (e: Exception) { handleSshError(e) } }.start()
                                                 }, label = { Text(if (d.blocked) "Unblock" else "Block", fontSize = 11.sp) })
-                                                FilterChip(glass = Glass.Identity, selected = false, onClick = { speedTarget = d }, label = { Text("Limit", fontSize = 11.sp) })
-                                                FilterChip(glass = Glass.Identity, selected = false, onClick = {
+                                                FilterChip(selected = false, onClick = { speedTarget = d }, label = { Text("Limit", fontSize = 11.sp) })
+                                                FilterChip(selected = false, onClick = {
                                                     netHost = d.ip
                                                     Thread {
                                                         try {
@@ -893,7 +892,7 @@ private fun JiduLiquidGlassApp(activity: ComponentActivity, prefs: SharedPrefere
                         }
                     }
                     item {
-                        Card(glass = Glass.Identity, modifier = Modifier.fillMaxWidth()) {
+                        Card(modifier = Modifier.fillMaxWidth()) {
                             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
                                     Text("FIREWALL & REDIRECTS", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFFF87171))
@@ -902,9 +901,9 @@ private fun JiduLiquidGlassApp(activity: ComponentActivity, prefs: SharedPrefere
                                     }
                                 }
                                 Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    FilterChip(glass = Glass.Identity, selected = false, onClick = { showBlockDialog = true }, label = { Text("+ Block") })
-                                    FilterChip(glass = Glass.Identity, selected = false, onClick = { showFwdDialog = true }, label = { Text("+ Forward") })
-                                    FilterChip(glass = Glass.Identity, selected = false, onClick = { showRedirDialog = true }, label = { Text("+ Redirect") })
+                                    FilterChip(selected = false, onClick = { showBlockDialog = true }, label = { Text("+ Block") })
+                                    FilterChip(selected = false, onClick = { showFwdDialog = true }, label = { Text("+ Forward") })
+                                    FilterChip(selected = false, onClick = { showRedirDialog = true }, label = { Text("+ Redirect") })
                                 }
                                 Text("HTTPS (443) redirects trigger a TLS cert warning unless the destination serves a trusted cert.", fontSize = 10.sp, color = Color(0xFFFCD34D))
                                 fwRules.forEach { r ->
@@ -927,13 +926,13 @@ private fun JiduLiquidGlassApp(activity: ComponentActivity, prefs: SharedPrefere
                         }
                     }
                     item {
-                        Card(glass = Glass.Identity, modifier = Modifier.fillMaxWidth()) {
+                        Card(modifier = Modifier.fillMaxWidth()) {
                             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Text("DIAGNOSTICS", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFF6EE7B7))
                                 OutlinedTextField(value = netHost, onValueChange = { netHost = it }, singleLine = true, label = { Text("Host / IP") }, modifier = Modifier.fillMaxWidth())
                                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                     listOf("Ping" to "ping -c 4", "Trace" to "traceroute -m 12", "DNS" to "nslookup").forEach { (lbl, base) ->
-                                        FilterChip(glass = Glass.Identity, selected = false, onClick = {
+                                        FilterChip(selected = false, onClick = {
                                             val h = netHost.replace(Regex("[^a-zA-Z0-9.:_-]"), "").ifEmpty { "1.1.1.1" }
                                             Thread {
                                                 try {
@@ -966,15 +965,15 @@ private fun JiduLiquidGlassApp(activity: ComponentActivity, prefs: SharedPrefere
                         .padding(start = 14.dp, end = 14.dp, top = padding.calculateTopPadding() + 8.dp, bottom = padding.calculateBottomPadding() + 12.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Card(glass = Glass.Identity, modifier = Modifier.fillMaxWidth()) {
+                    Card(modifier = Modifier.fillMaxWidth()) {
                         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(10.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            FilterChip(glass = Glass.Identity, selected = fmPath == "/", onClick = { loadDir("/") }, label = { Text("/") })
+                            FilterChip(selected = fmPath == "/", onClick = { loadDir("/") }, label = { Text("/") })
                             val segs = fmPath.removePrefix("/").split("/").filter { it.isNotEmpty() }
                             var acc = ""
                             segs.forEach { s ->
                                 acc += "/$s"
                                 val tgt = acc
-                                FilterChip(glass = Glass.Identity, selected = tgt == fmPath, onClick = { loadDir(tgt) }, label = { Text(s) })
+                                FilterChip(selected = tgt == fmPath, onClick = { loadDir(tgt) }, label = { Text(s) })
                             }
                             IconButton(onClick = { loadDir(fmPath) }) { Icon(Icons.Rounded.Refresh, null) }
                         }
@@ -1017,7 +1016,7 @@ private fun JiduLiquidGlassApp(activity: ComponentActivity, prefs: SharedPrefere
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     item {
-                        Card(glass = Glass.Identity, modifier = Modifier.fillMaxWidth()) {
+                        Card(modifier = Modifier.fillMaxWidth()) {
                             Column(Modifier.padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                                     Icon(Icons.Rounded.Lightbulb, null, tint = Color(0xFF7AB8FF))
@@ -1038,7 +1037,7 @@ private fun JiduLiquidGlassApp(activity: ComponentActivity, prefs: SharedPrefere
                         }
                     }
                     item {
-                        Card(glass = Glass.Identity, modifier = Modifier.fillMaxWidth()) {
+                        Card(modifier = Modifier.fillMaxWidth()) {
                             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Text("SERVICES", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFF6EE7B7))
                                 Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -1050,7 +1049,7 @@ private fun JiduLiquidGlassApp(activity: ComponentActivity, prefs: SharedPrefere
                                         "dmesg" to "dmesg | tail -n 50",
                                         "Reboot" to "reboot"
                                     ).forEach { (lbl, cmd) ->
-                                        FilterChip(glass = Glass.Identity, selected = false, onClick = {
+                                        FilterChip(selected = false, onClick = {
                                             Thread {
                                                 try {
                                                     val res = Lamp.ssh(targetHost, cmd)
@@ -1086,7 +1085,7 @@ private fun JiduLiquidGlassApp(activity: ComponentActivity, prefs: SharedPrefere
                         }
                     }
                     item {
-                        Card(glass = Glass.Identity, modifier = Modifier.fillMaxWidth()) {
+                        Card(modifier = Modifier.fillMaxWidth()) {
                             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Text("VERSION ${installedVer(activity)} • JIDU 6j01 / 6j11", fontSize = 12.sp, color = Color(0xFFA3B1CC))
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
