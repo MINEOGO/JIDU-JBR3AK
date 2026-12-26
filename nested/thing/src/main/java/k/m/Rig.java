@@ -106,6 +106,7 @@ public class Rig {
         conn.setReadTimeout(16000);
         conn.setDoOutput(true);
         conn.setRequestProperty("Content-Type", "application/json");
+        conn.setRequestProperty("Connection", "close");
         if (token != null && token.length() > 0) {
             conn.setRequestProperty("Authorization", "Bearer " + token);
         } else if (token == null) {
