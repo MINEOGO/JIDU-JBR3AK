@@ -98,6 +98,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.FileProvider
+import dev.chrisbanes.haze.HazeInput
+import dev.chrisbanes.haze.blur.HazeBlurStyle
+import dev.chrisbanes.haze.blur.hazeBlur
+import dev.chrisbanes.haze.hazeSource
+import dev.chrisbanes.haze.rememberHazeState
 import kotlinx.coroutines.delay
 import org.json.JSONArray
 import org.json.JSONObject
@@ -231,6 +236,8 @@ private fun JiduLiquidGlassApp(activity: ComponentActivity, prefs: SharedPrefere
     val logs = remember { mutableStateListOf("[boot] ready") }
     val logScrollState = rememberScrollState()
     val termScrollState = rememberScrollState()
+    val hazeState = rememberHazeState()
+    val barBlurStyle = remember { HazeBlurStyle { blurRadius(22.dp) } }
     var cpuText by remember { mutableStateOf("—") }
     var ramText by remember { mutableStateOf("—") }
     var ramPct by remember { mutableIntStateOf(0) }
@@ -569,11 +576,11 @@ private fun JiduLiquidGlassApp(activity: ComponentActivity, prefs: SharedPrefere
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(
-                            Brush.verticalGradient(
-                                listOf(Color(0xE6070B14), Color(0x99070B14), Color.Transparent)
-                            )
+                        .hazeBlur(
+                            input = HazeInput.Sources(hazeState),
+                            style = barBlurStyle
                         )
+                        .background(Color(0x99070B14))
                 ) {
                     TopAppBar(
                         title = {
@@ -604,8 +611,22 @@ private fun JiduLiquidGlassApp(activity: ComponentActivity, prefs: SharedPrefere
                 }
             },
             bottomBar = {
-                Box(modifier = Modifier.fillMaxWidth().navigationBarsPadding()) {
-                    NavigationBar {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .navigationBarsPadding()
+                        .padding(horizontal = 16.dp, vertical = 10.dp)
+                ) {
+                    NavigationBar(
+                        containerColor = Color(0xB80E1628),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(28.dp))
+                            .hazeBlur(
+                                input = HazeInput.Sources(hazeState),
+                                style = barBlurStyle
+                            )
+                    ) {
                         NavigationBarItem(selected = tab == 0, onClick = { tab = 0 }, icon = { Icon(Icons.Rounded.Bolt, null) }, label = { Text("Home") })
                         NavigationBarItem(selected = tab == 1, onClick = { tab = 1 }, icon = { Icon(Icons.Rounded.Terminal, null) }, label = { Text("Shell") })
                         NavigationBarItem(selected = tab == 2, onClick = { tab = 2; if (devices.isEmpty()) loadDevices() }, icon = { Icon(Icons.Rounded.Wifi, null) }, label = { Text("Net") })
@@ -615,6 +636,7 @@ private fun JiduLiquidGlassApp(activity: ComponentActivity, prefs: SharedPrefere
                 }
             }
         ) { padding ->
+            Box(modifier = Modifier.fillMaxSize().hazeSource(hazeState)) {
             when (tab) {
                 0 -> LazyColumn(
                     modifier = Modifier.fillMaxSize(),
@@ -1096,6 +1118,7 @@ private fun JiduLiquidGlassApp(activity: ComponentActivity, prefs: SharedPrefere
                         }
                     }
                 }
+            }
             }
         }
     }
