@@ -10,6 +10,7 @@ import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationSpec
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
@@ -161,19 +162,19 @@ object MotionSystem {
         motionBlurEnabled = Build.VERSION.SDK_INT >= 31 && !reducedMotion
     }
 
-    fun <T> snappySpring(): AnimationSpec<T> = if (reducedMotion) {
+    fun <T> snappySpring(): FiniteAnimationSpec<T> = if (reducedMotion) {
         tween(1)
     } else {
         spring(dampingRatio = 0.78f, stiffness = 500f)
     }
 
-    fun <T> spatialSpring(): AnimationSpec<T> = if (reducedMotion) {
+    fun <T> spatialSpring(): FiniteAnimationSpec<T> = if (reducedMotion) {
         tween(1)
     } else {
         spring(dampingRatio = 0.84f, stiffness = 420f)
     }
 
-    fun <T> bouncySpring(): AnimationSpec<T> = if (reducedMotion) {
+    fun <T> bouncySpring(): FiniteAnimationSpec<T> = if (reducedMotion) {
         tween(1)
     } else {
         spring(dampingRatio = 0.66f, stiffness = 440f)
