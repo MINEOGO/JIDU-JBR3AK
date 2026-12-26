@@ -19,7 +19,14 @@ jobs:
         with:
           packages: 'platform-tools'
       - name: sdk packages
-        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37" "build-tools;36.0.0"
+        run: |
+          SDKM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          PKG=$("$SDKM" --list 2>/dev/null | grep -oE 'platforms;android-37[^ ]*' | head -n 1 || true)
+          if [ -z "$PKG" ]; then
+            PKG=$("$SDKM" --list --channel=3 2>/dev/null | grep -oE 'platforms;android-37[^ ]*' | head -n 1 || true)
+          fi
+          echo "Installing $PKG and build-tools;36.0.0"
+          yes | "$SDKM" --channel=3 "${PKG:-platforms;android-37.0}" "build-tools;36.0.0"
       - name: decode signing key
         env:
           SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
