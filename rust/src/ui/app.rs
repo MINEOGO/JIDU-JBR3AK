@@ -36,6 +36,8 @@ struct PointerState {
     active: bool,
     down_x: f32,
     down_y: f32,
+    drag_origin_x: f32,
+    drag_origin_y: f32,
     last_x: f32,
     last_y: f32,
     down_inst: Instant,
@@ -60,6 +62,8 @@ impl PointerState {
             active: false,
             down_x: 0.0,
             down_y: 0.0,
+            drag_origin_x: 0.0,
+            drag_origin_y: 0.0,
             last_x: 0.0,
             last_y: 0.0,
             down_inst: now,
@@ -341,7 +345,7 @@ impl App {
         let max = self.uis.scroll_max_of(self.screen_scroll_id());
         let next = (cur + self.scroll_vel * dt).clamp(0.0, max);
         self.uis.scroll.insert(self.screen_scroll_id(), next);
-        self.scroll_vel *= (-dt * 5.5).exp();
+        self.scroll_vel *= (-dt * 2.85).exp();
         if next <= 0.0 || next >= max {
             self.scroll_vel = 0.0;
         }
@@ -398,10 +402,9 @@ impl App {
         }
     }
 
-    pub fn pump(&mut self, dt: f32) -> bool {
+    pub fn drain_background(&mut self) -> bool {
         let banner_before = self.state.banner_active().is_some();
         let expired = self.state.expire_banner();
-        self.advance(dt);
         let drained = self.controller.drain(&mut self.state, self.platform.as_ref());
         if drained {
             self.uis.live_pulse_until = self.uis.time + 1.1;
@@ -415,6 +418,11 @@ impl App {
         }
         let banner_after = self.state.banner_active().is_some();
         drained || expired || banner_before != banner_after
+    }
+
+    pub fn pump(&mut self, dt: f32) -> bool {
+        self.advance(dt);
+        self.drain_background()
     }
 
     pub fn is_dragging_pager(&self) -> bool {
@@ -589,6 +597,8 @@ impl App {
         let total_dy = y - self.ptr.down_y;
         if !self.ptr.moved && (total_dx * total_dx + total_dy * total_dy).sqrt() > DRAG_THRESHOLD {
             self.ptr.moved = true;
+            self.ptr.drag_origin_x = x;
+            self.ptr.drag_origin_y = y;
             self.uis.press_rect = None;
             self.uis.press_t = 0.0;
             if matches!(self.ptr.mode, DragMode::Slider | DragMode::Wheel) {
@@ -630,17 +640,19 @@ impl App {
                 }
             }
         }
+        let drag_dx = x - self.ptr.drag_origin_x;
+        let drag_dy = y - self.ptr.drag_origin_y;
         match self.ptr.mode {
             DragMode::Slider | DragMode::Wheel => self.apply_led_drag(x, y),
             DragMode::Pager => {
                 let vw = self.width.max(1.0);
-                let pos = self.ptr.page_base - total_dx / vw;
+                let pos = self.ptr.page_base - drag_dx / vw;
                 self.uis.page_pos = pos.clamp(0.0, 4.0);
             }
             DragMode::Vertical(id) => {
                 let max = self.uis.scroll_max_of(id);
                 let base = self.ptr.scroll_at_down;
-                let raw = base - total_dy;
+                let raw = base - drag_dy;
                 let can_pull = matches!(id, ScrollId::Overview | ScrollId::Network | ScrollId::Files);
                 if can_pull && raw < 0.0 {
                     self.uis.pull_offset = (-raw * 0.45).clamp(0.0, 108.0);
@@ -651,11 +663,11 @@ impl App {
                 }
             }
             DragMode::TermScroll => {
-                let off = (self.ptr.term_at_down - total_dy).max(0.0);
+                let off = (self.ptr.term_at_down - drag_dy).max(0.0);
                 self.uis.term_scroll = off;
             }
             DragMode::SheetDrag => {
-                self.uis.sheet_drag_y = total_dy.max(0.0);
+                self.uis.sheet_drag_y = drag_dy.max(0.0);
             }
             DragMode::None => {}
         }
@@ -1592,21 +1604,22 @@ impl App {
         ui.translate_y = 0.0;
         ui.clip = None;
         ui.hits_enabled = true;
-        for (id, h) in ctx.scroll_max.clone() {
+        for (id, h) in std::mem::take(&mut ctx.scroll_max) {
             self.uis.scroll_max.insert(id, h);
             self.uis.clamp_scroll(id);
         }
-        for (id, l) in ctx.layout.clone() {
+        for (id, l) in std::mem::take(&mut ctx.layout) {
             self.uis.last_layout.insert(id, l);
         }
-        self.uis.rects = ctx.rects.clone();
+        self.uis.rects = std::mem::take(&mut ctx.rects);
 
         ui.fg_mode();
         self.draw_chrome(&mut ui, content_top, content_bottom, dock_hidden);
         if overlay || self.uis.overlay_t > 0.01 {
             overlays::draw(&mut ui, &self.state, &self.uis, &mut ctx);
         }
-        self.last_hits = ui.hits.clone();
+        self.last_hits.clear();
+        self.last_hits.extend_from_slice(&ui.hits);
         ui
     }
 

@@ -59,6 +59,8 @@ struct Root {
     log_failures: u32,
     last_insets: (f32, f32, bool),
     last_insets_t: Instant,
+    was_animating: bool,
+    last_focus: Option<crate::ui::action::FieldId>,
 }
 
 impl Root {
@@ -85,6 +87,8 @@ impl Root {
             log_failures: 0,
             last_insets: (0.0, 0.0, false),
             last_insets_t: Instant::now() - Duration::from_secs(1),
+            was_animating: false,
+            last_focus: None,
         }
     }
 
@@ -312,15 +316,32 @@ impl ApplicationHandler<()> for Root {
                 }
             }
             WindowEvent::RedrawRequested => {
-                let (Some(app), Some(view)) = (&mut self.app, &mut self.view) else {
+                if self.app.is_none() || self.view.is_none() {
                     return;
+                }
+                let (focus, keep_going) = {
+                    let app = self.app.as_mut().unwrap();
+                    let now = Instant::now();
+                    let dt = if self.was_animating {
+                        (now - self.last_tick).as_secs_f32().clamp(0.0005, 0.05)
+                    } else {
+                        0.008
+                    };
+                    self.last_tick = now;
+                    app.pump(dt);
+                    (app.uis.focus, app.is_animating())
                 };
-                let now = Instant::now();
-                let dt = (now - self.last_tick).as_secs_f32().clamp(0.0, 0.1);
-                self.last_tick = now;
-                app.pump(dt);
-                let _ = view;
+                if focus != self.last_focus {
+                    self.last_focus = focus;
+                    self.sync_insets();
+                }
                 self.render();
+                self.was_animating = keep_going;
+                if keep_going {
+                    if let Some(view) = &self.view {
+                        view.window.request_redraw();
+                    }
+                }
             }
             WindowEvent::Touch(t) => {
                 let s = self.scale();
@@ -502,29 +523,29 @@ impl ApplicationHandler<()> for Root {
             event_loop.set_control_flow(ControlFlow::Wait);
             return;
         }
-        let now = Instant::now();
-        let dt = (now - self.last_tick).as_secs_f32().clamp(0.0, 0.1);
-        self.last_tick = now;
-        let insets_changed = if self.last_insets_t.elapsed() >= Duration::from_millis(140) {
+        let insets_changed = if self.last_focus.is_some() && self.last_insets_t.elapsed() >= Duration::from_millis(160) {
             self.sync_insets()
         } else {
             false
         };
-        let (changed, was_anim, anim, wait) = match &mut self.app {
+        let (changed, anim, wait) = match &mut self.app {
             Some(app) => {
-                let was = app.is_animating();
-                let ch = app.pump(dt);
-                (ch, was, app.is_animating(), app.idle_wait())
+                let ch = app.drain_background();
+                (ch, app.is_animating(), app.idle_wait())
             }
-            None => (false, false, false, Duration::from_millis(250)),
+            None => (false, false, Duration::from_millis(250)),
         };
-        if changed || insets_changed || was_anim || anim {
+        if changed || insets_changed || (anim && !self.was_animating) {
             if let Some(view) = &self.view {
                 view.window.request_redraw();
             }
         }
         self.log_stats();
-        event_loop.set_control_flow(ControlFlow::WaitUntil(Instant::now() + wait));
+        if anim {
+            event_loop.set_control_flow(ControlFlow::Wait);
+        } else {
+            event_loop.set_control_flow(ControlFlow::WaitUntil(Instant::now() + wait));
+        }
     }
 }
 

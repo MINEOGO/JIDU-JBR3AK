@@ -72,7 +72,7 @@ impl PassData {
 
 enum FgOp {
     Insts { start: u32, end: u32 },
-    Blur { rect: Rect, radius: f32, tint: u32, corner: f32, fade_bottom: bool },
+    Blur { slot: usize },
 }
 
 #[derive(Clone, Copy)]
@@ -335,6 +335,9 @@ pub struct Renderer {
     pass_slots: Vec<PassSlot>,
     inst_buf: Buffer,
     inst_cap: u64,
+    inst_cache: Vec<Inst>,
+    fg_ops_cache: Vec<FgOp>,
+    pass_cache: Vec<PassData>,
     atlas: GlyphAtlas,
     pub stats: RenderStats,
 }
@@ -393,7 +396,7 @@ impl Renderer {
             .ok_or_else(|| "surface configuration unsupported".to_string())?;
         config.format = format;
         config.present_mode = present_mode;
-        config.desired_maximum_frame_latency = 2;
+        config.desired_maximum_frame_latency = 1;
         surface.configure(&device, &config);
         let surface_is_srgb = matches!(format, TextureFormat::Rgba8UnormSrgb | TextureFormat::Bgra8UnormSrgb);
 
@@ -699,6 +702,9 @@ impl Renderer {
             pass_slots: Vec::new(),
             inst_buf,
             inst_cap,
+            inst_cache: Vec::with_capacity(1024),
+            fg_ops_cache: Vec::with_capacity(16),
+            pass_cache: Vec::with_capacity(16),
             atlas: GlyphAtlas::new(ATLAS_SIZE),
             stats: RenderStats {
                 frames: 0,
@@ -814,49 +820,16 @@ impl Renderer {
         let frame_view = frame.texture.create_view(&TextureViewDescriptor::default());
 
         self.atlas.begin_frame();
-        let mut insts: Vec<Inst> = Vec::with_capacity(1024);
-        let mut fg_ops: Vec<FgOp> = Vec::new();
-        let mut pass_datas: Vec<PassData> = Vec::new();
+        self.inst_cache.clear();
+        self.fg_ops_cache.clear();
+        self.pass_cache.clear();
 
         let full_clip = Rect::new(0.0, 0.0, sw, sh);
         for d in &ui.bg {
-            push_draw(&mut self.atlas, d, scale, full_clip, &mut insts);
+            push_draw(&mut self.atlas, d, scale, full_clip, &mut self.inst_cache);
         }
-        let bg_count = insts.len() as u32;
-        let mut fg_start = insts.len() as u32;
-        let mut seg_start = fg_start;
-        for d in &ui.fg {
-            if let Draw::Blur { r, radius, tint, corner, fade_bottom } = d {
-                if r.w > 0.5 && r.h > 0.5 {
-                    let cur = insts.len() as u32;
-                    if cur > seg_start {
-                        fg_ops.push(FgOp::Insts {
-                            start: seg_start,
-                            end: cur,
-                        });
-                    }
-                    fg_ops.push(FgOp::Blur {
-                        rect: *r,
-                        radius: *radius,
-                        tint: *tint,
-                        corner: *corner,
-                        fade_bottom: *fade_bottom,
-                    });
-                    seg_start = cur;
-                }
-            } else {
-                push_draw(&mut self.atlas, d, scale, full_clip, &mut insts);
-            }
-        }
-        let cur = insts.len() as u32;
-        if cur > seg_start {
-            fg_ops.push(FgOp::Insts {
-                start: seg_start,
-                end: cur,
-            });
-        }
-        fg_start = fg_start.min(cur);
-        let _ = fg_start;
+        let bg_count = self.inst_cache.len() as u32;
+        let mut seg_start = bg_count;
 
         let copy_fg = PassData {
             dst: [0.0, 0.0, sw, sh],
@@ -866,91 +839,110 @@ impl Renderer {
             tint: [0.0; 4],
             misc: [0.0; 4],
         };
-        pass_datas.push(copy_fg);
-        let mut blur_count = 0u32;
-        for op in &fg_ops {
-            if let FgOp::Blur { rect, radius, tint, corner, fade_bottom } = op {
-                blur_count += 1;
-                let pad = radius * 2.2 + 2.0;
-                let px0 = (rect.x - pad).max(0.0);
-                let py0 = (rect.y - pad).max(0.0);
-                let px1 = (rect.x + rect.w + pad).min(sw);
-                let py1 = (rect.y + rect.h + pad).min(sh);
-                let pw = (px1 - px0).max(1.0);
-                let ph = (py1 - py0).max(1.0);
-                let copy_blur = PassData {
-                    dst: [0.0, 0.0, self.blur_w as f32, self.blur_h as f32],
-                    uv: [px0 / sw, py0 / sh, px1 / sw, py1 / sh],
-                    clamp_uv: [px0 / sw, py0 / sh, px1 / sw, py1 / sh],
-                    params: [0.0, 0.0, 0.0, 0.0],
-                    tint: [0.0; 4],
-                    misc: [0.0; 4],
-                };
-                let step_x = (radius * 0.24 / pw).clamp(0.002, 0.11);
-                let step_y = (radius * 0.24 / ph).clamp(0.002, 0.11);
-                let blur_h = PassData {
-                    dst: [0.0, 0.0, self.blur_w as f32, self.blur_h as f32],
-                    uv: [0.0, 0.0, 1.0, 1.0],
-                    clamp_uv: [0.0, 0.0, 1.0, 1.0],
-                    params: [1.0, step_x, 0.0, 0.0],
-                    tint: [0.0; 4],
-                    misc: [0.0; 4],
-                };
-                let blur_v = PassData {
-                    dst: [0.0, 0.0, self.blur_w as f32, self.blur_h as f32],
-                    uv: [0.0, 0.0, 1.0, 1.0],
-                    clamp_uv: [0.0, 0.0, 1.0, 1.0],
-                    params: [2.0, 0.0, step_y, 0.0],
-                    tint: [0.0; 4],
-                    misc: [0.0; 4],
-                };
-                let comp = PassData {
-                    dst: [rect.x, rect.y, rect.w, rect.h],
-                    uv: [
-                        (rect.x - px0) / pw,
-                        (rect.y - py0) / ph,
-                        (rect.x + rect.w - px0) / pw,
-                        (rect.y + rect.h - py0) / ph,
-                    ],
-                    clamp_uv: [0.0, 0.0, 1.0, 1.0],
-                    params: [3.0, 0.0, 0.0, *corner],
-                    tint: unpack_f_lin(*tint),
-                    misc: [0.0, if *fade_bottom { 1.0 } else { 0.0 }, 0.0, 0.0],
-                };
-                pass_datas.push(copy_blur);
-                pass_datas.push(blur_h);
-                pass_datas.push(blur_v);
-                pass_datas.push(comp);
+        self.pass_cache.push(copy_fg);
+
+        let mut max_blur_rad = 0.0f32;
+        for d in &ui.fg {
+            if let Draw::Blur { r, radius, .. } = d {
+                if r.w > 0.5 && r.h > 0.5 {
+                    max_blur_rad = max_blur_rad.max(*radius);
+                }
             }
         }
-        let blit_slot = pass_datas.len();
-        let blit = PassData {
+        let has_blur = max_blur_rad > 0.1;
+        if has_blur {
+            let step_x = (max_blur_rad * 0.28 / sw).clamp(0.0015, 0.032);
+            let step_y = (max_blur_rad * 0.28 / sh).clamp(0.0015, 0.032);
+            self.pass_cache.push(PassData {
+                dst: [0.0, 0.0, self.blur_w as f32, self.blur_h as f32],
+                uv: [0.0, 0.0, 1.0, 1.0],
+                clamp_uv: [0.0, 0.0, 1.0, 1.0],
+                params: [1.0, step_x, 0.0, 0.0],
+                tint: [0.0; 4],
+                misc: [0.0; 4],
+            });
+            self.pass_cache.push(PassData {
+                dst: [0.0, 0.0, self.blur_w as f32, self.blur_h as f32],
+                uv: [0.0, 0.0, 1.0, 1.0],
+                clamp_uv: [0.0, 0.0, 1.0, 1.0],
+                params: [2.0, 0.0, step_y, 0.0],
+                tint: [0.0; 4],
+                misc: [0.0; 4],
+            });
+        }
+
+        let mut blur_count = 0u32;
+        for d in &ui.fg {
+            if let Draw::Blur { r, tint, corner, fade_bottom, .. } = d {
+                if r.w > 0.5 && r.h > 0.5 {
+                    let cur = self.inst_cache.len() as u32;
+                    if cur > seg_start {
+                        self.fg_ops_cache.push(FgOp::Insts {
+                            start: seg_start,
+                            end: cur,
+                        });
+                    }
+                    blur_count += 1;
+                    let slot = self.pass_cache.len();
+                    self.pass_cache.push(PassData {
+                        dst: [r.x, r.y, r.w, r.h],
+                        uv: [
+                            (r.x / sw).clamp(0.0, 1.0),
+                            (r.y / sh).clamp(0.0, 1.0),
+                            (r.right() / sw).clamp(0.0, 1.0),
+                            (r.bottom() / sh).clamp(0.0, 1.0),
+                        ],
+                        clamp_uv: [0.0, 0.0, 1.0, 1.0],
+                        params: [3.0, 0.0, 0.0, *corner],
+                        tint: unpack_f_lin(*tint),
+                        misc: [0.0, if *fade_bottom { 1.0 } else { 0.0 }, 0.0, 0.0],
+                    });
+                    self.fg_ops_cache.push(FgOp::Blur { slot });
+                    seg_start = cur;
+                }
+            } else {
+                push_draw(&mut self.atlas, d, scale, full_clip, &mut self.inst_cache);
+            }
+        }
+        let cur = self.inst_cache.len() as u32;
+        if cur > seg_start {
+            self.fg_ops_cache.push(FgOp::Insts {
+                start: seg_start,
+                end: cur,
+            });
+        }
+
+        let blit_slot = self.pass_cache.len();
+        self.pass_cache.push(PassData {
             dst: [0.0, 0.0, sw, sh],
             uv: [0.0, 0.0, 1.0, 1.0],
             clamp_uv: [0.0, 0.0, 1.0, 1.0],
             params: [0.0, 0.0, 0.0, 0.0],
             tint: [0.0; 4],
             misc: [if self.surface_is_srgb { 0.0 } else { 1.0 }, 0.0, 0.0, 0.0],
-        };
-        pass_datas.push(blit);
+        });
 
-        let mut g = Vec::with_capacity(16);
-        g.extend_from_slice(&sw.to_ne_bytes());
-        g.extend_from_slice(&sh.to_ne_bytes());
-        g.extend_from_slice(&(self.target_w as f32).to_ne_bytes());
-        g.extend_from_slice(&(self.target_h as f32).to_ne_bytes());
-        self.queue.write_buffer(&self.shape_globals_buf, 0, &g);
-        self.queue.write_buffer(&self.pglobals_buf, 0, &g);
+        let g_bytes = [
+            sw.to_ne_bytes(),
+            sh.to_ne_bytes(),
+            (self.target_w as f32).to_ne_bytes(),
+            (self.target_h as f32).to_ne_bytes(),
+        ]
+        .concat();
+        self.queue.write_buffer(&self.shape_globals_buf, 0, &g_bytes);
+        self.queue.write_buffer(&self.pglobals_buf, 0, &g_bytes);
 
-        self.ensure_slots(pass_datas.len());
-        for (i, pd) in pass_datas.iter().enumerate() {
+        let need_slots = self.pass_cache.len();
+        self.ensure_slots(need_slots);
+        for (i, pd) in self.pass_cache.iter().enumerate() {
             self.queue.write_buffer(&self.pass_slots[i].buf, 0, &pd.to_bytes());
         }
 
-        if !insts.is_empty() {
-            self.ensure_inst_capacity(insts.len());
+        let total_insts = self.inst_cache.len();
+        if total_insts > 0 {
+            self.ensure_inst_capacity(total_insts);
             let bytes = unsafe {
-                std::slice::from_raw_parts(insts.as_ptr() as *const u8, insts.len() * INST_SIZE)
+                std::slice::from_raw_parts(self.inst_cache.as_ptr() as *const u8, total_insts * INST_SIZE)
             };
             self.queue.write_buffer(&self.inst_buf, 0, bytes);
         }
@@ -989,8 +981,22 @@ impl Renderer {
                 pass.draw(0..6, 0..bg_count);
             }
         }
-
-        let mut next_slot = 1usize;
+        if has_blur {
+            run_quad(
+                &mut encoder,
+                &self.copy_pipeline,
+                &self.blur_b_view,
+                &self.pass_slots[1].bg,
+                &self.pass_src_bg[SRC_SCENE],
+            );
+            run_quad(
+                &mut encoder,
+                &self.copy_pipeline,
+                &self.blur_a_view,
+                &self.pass_slots[2].bg,
+                &self.pass_src_bg[SRC_BLUR_B],
+            );
+        }
         {
             let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
                 label: Some("fg_pass"),
@@ -1010,7 +1016,7 @@ impl Renderer {
             pass.set_bind_group(0, &self.pass_slots[0].bg, &[]);
             pass.set_bind_group(1, &self.pass_src_bg[SRC_SCENE], &[]);
             pass.draw(0..3, 0..1);
-            for op in &fg_ops {
+            for op in &self.fg_ops_cache {
                 match op {
                     FgOp::Insts { start, end } => {
                         let n = end - start;
@@ -1025,56 +1031,14 @@ impl Renderer {
                         pass.set_vertex_buffer(0, self.inst_buf.slice(s..e));
                         pass.draw(0..6, 0..n);
                     }
-                    FgOp::Blur { .. } => {
-                        drop(pass);
-                        let s_copy = next_slot;
-                        let s_h = next_slot + 1;
-                        let s_v = next_slot + 2;
-                        let s_comp = next_slot + 3;
-                        next_slot += 4;
-                        run_quad(
-                            &mut encoder,
-                            &self.copy_pipeline,
-                            &self.blur_a_view,
-                            &self.pass_slots[s_copy].bg,
-                            &self.pass_src_bg[SRC_FG],
-                        );
-                        run_quad(
-                            &mut encoder,
-                            &self.copy_pipeline,
-                            &self.blur_b_view,
-                            &self.pass_slots[s_h].bg,
-                            &self.pass_src_bg[SRC_BLUR_A],
-                        );
-                        run_quad(
-                            &mut encoder,
-                            &self.copy_pipeline,
-                            &self.blur_a_view,
-                            &self.pass_slots[s_v].bg,
-                            &self.pass_src_bg[SRC_BLUR_B],
-                        );
-                        pass = encoder.begin_render_pass(&RenderPassDescriptor {
-                            label: Some("fg_resume"),
-                            color_attachments: &[Some(RenderPassColorAttachment {
-                                view: &self.fg_view,
-                                resolve_target: None,
-                                ops: Operations {
-                                    load: LoadOp::Load,
-                                    store: StoreOp::Store,
-                                },
-                            })],
-                            depth_stencil_attachment: None,
-                            timestamp_writes: None,
-                            occlusion_query_set: None,
-                        });
+                    FgOp::Blur { slot } => {
                         pass.set_pipeline(&self.copy_pipeline);
-                        pass.set_bind_group(0, &self.pass_slots[s_comp].bg, &[]);
+                        pass.set_bind_group(0, &self.pass_slots[*slot].bg, &[]);
                         pass.set_bind_group(1, &self.pass_src_bg[SRC_BLUR_A], &[]);
                         pass.draw(0..3, 0..1);
                     }
                 }
             }
-            drop(pass);
         }
         run_quad(
             &mut encoder,
@@ -1086,7 +1050,7 @@ impl Renderer {
         self.queue.submit(std::iter::once(encoder.finish()));
         frame.present();
         self.stats.frames += 1;
-        self.stats.instances = insts.len() as u32;
+        self.stats.instances = total_insts as u32;
         self.stats.blurs = blur_count;
         self.stats.cpu_ms = t0.elapsed().as_secs_f32() * 1000.0;
         Ok(())
@@ -1658,9 +1622,9 @@ fn fs_pass(v: POut) -> @location(0) vec4<f32> {
         let stp = pu.params.yz;
         var acc = vec3<f32>(0.0);
         var wsum = 0.0;
-        for (var i = -5; i <= 5; i = i + 1) {
+        for (var i = -4; i <= 4; i = i + 1) {
             let fi = f32(i);
-            let wt = exp(-0.5 * (fi / 2.5) * (fi / 2.5));
+            let wt = exp(-0.5 * (fi / 2.2) * (fi / 2.2));
             let u = clamp(v.uvout + stp * fi, pu.uv.xy, pu.uv.zw);
             acc = acc + textureSample(src_tex, src_samp, u).rgb * wt;
             wsum = wsum + wt;
