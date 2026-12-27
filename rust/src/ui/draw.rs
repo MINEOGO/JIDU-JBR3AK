@@ -30,33 +30,69 @@ pub fn font() -> &'static FontRef<'static> {
     F.get_or_init(|| FontRef::try_from_slice(FONT_BYTES).expect("embedded sf.otf"))
 }
 
+fn ascii_advances() -> &'static [f32; 95] {
+    static A: OnceLock<[f32; 95]> = OnceLock::new();
+    A.get_or_init(|| {
+        let f = font();
+        let sf = f.as_scaled(PxScale::from(100.0));
+        let mut t = [0.0f32; 95];
+        for i in 0..95 {
+            let ch = (i as u8 + b' ') as char;
+            t[i] = sf.h_advance(f.glyph_id(ch)) * 0.01;
+        }
+        t
+    })
+}
+
+#[inline]
+fn char_advance(f: &FontRef<'static>, size: f32, c: char) -> f32 {
+    let code = c as u32;
+    if (32..=126).contains(&code) {
+        ascii_advances()[(code - 32) as usize] * size
+    } else {
+        f.as_scaled(PxScale::from(size)).h_advance(f.glyph_id(c))
+    }
+}
+
 pub fn text_width(text: &str, size: f32) -> f32 {
     let f = font();
-    let sf = f.as_scaled(PxScale::from(size));
-    text.chars().map(|c| sf.h_advance(f.glyph_id(c))).sum()
+    let tbl = ascii_advances();
+    let mut sum = 0.0f32;
+    for c in text.chars() {
+        let code = c as u32;
+        if (32..=126).contains(&code) {
+            sum += tbl[(code - 32) as usize] * size;
+        } else {
+            sum += f.as_scaled(PxScale::from(size)).h_advance(f.glyph_id(c));
+        }
+    }
+    sum
 }
 
 pub fn ellipsize(text: &str, size: f32, max_w: f32) -> String {
-    if text_width(text, size) <= max_w {
+    let f = font();
+    let full = text_width(text, size);
+    if full <= max_w {
         return text.to_string();
     }
-    let dots = "…";
-    let dw = text_width(dots, size);
-    let mut out = String::new();
-    let mut w = 0.0;
+    let dw = char_advance(f, size, '…');
+    let mut out = String::with_capacity(text.len().min(64));
+    let mut w = 0.0f32;
     for c in text.chars() {
-        let cw = text_width(&c.to_string(), size);
+        let cw = char_advance(f, size, c);
         if w + cw + dw > max_w {
             break;
         }
         out.push(c);
         w += cw;
     }
-    out.push_str(dots);
+    out.push('…');
     out
 }
 
 pub fn wrap_text(text: &str, size: f32, max_w: f32) -> Vec<String> {
+    let f = font();
+    let space = char_advance(f, size, ' ');
     let mut lines = Vec::new();
     for raw in text.split('\n') {
         if raw.is_empty() {
@@ -64,19 +100,19 @@ pub fn wrap_text(text: &str, size: f32, max_w: f32) -> Vec<String> {
             continue;
         }
         let mut cur = String::new();
-        let mut cur_w = 0.0;
+        let mut cur_w = 0.0f32;
         for word in raw.split(' ') {
             let ww = text_width(word, size);
-            let space = if cur.is_empty() { 0.0 } else { text_width(" ", size) };
-            if !cur.is_empty() && cur_w + space + ww > max_w {
+            let sep = if cur.is_empty() { 0.0 } else { space };
+            if !cur.is_empty() && cur_w + sep + ww > max_w {
                 lines.push(std::mem::take(&mut cur));
                 cur_w = 0.0;
             }
             if ww > max_w && cur.is_empty() {
                 let mut chunk = String::new();
-                let mut cw = 0.0;
+                let mut cw = 0.0f32;
                 for ch in word.chars() {
-                    let chw = text_width(&ch.to_string(), size);
+                    let chw = char_advance(f, size, ch);
                     if cw + chw > max_w && !chunk.is_empty() {
                         lines.push(std::mem::take(&mut chunk));
                         cw = 0.0;
@@ -90,7 +126,7 @@ pub fn wrap_text(text: &str, size: f32, max_w: f32) -> Vec<String> {
             }
             if !cur.is_empty() {
                 cur.push(' ');
-                cur_w += space;
+                cur_w += sep;
             }
             cur.push_str(word);
             cur_w += ww;
@@ -190,6 +226,13 @@ pub enum Draw {
         r: f32,
         hue: f32,
         sat: f32,
+        clip: Option<Rect>,
+    },
+    Icon {
+        r: Rect,
+        icon: super::icons::Icon,
+        color: u32,
+        rot: f32,
         clip: Option<Rect>,
     },
     Blur {
@@ -530,6 +573,21 @@ impl Ui {
             r: r * self.xf_scale(),
             hue,
             sat,
+            clip: self.clip_of(),
+        });
+    }
+
+    pub fn icon_rot(&mut self, icon: super::icons::Icon, r: Rect, color: u32, rot: f32) {
+        let c = self.xf_col(color);
+        if r.w <= 0.0 || r.h <= 0.0 || (c >> 24) == 0 {
+            return;
+        }
+        let rr = self.xf_rect(r);
+        self.push(Draw::Icon {
+            r: rr,
+            icon,
+            color: c,
+            rot,
             clip: self.clip_of(),
         });
     }

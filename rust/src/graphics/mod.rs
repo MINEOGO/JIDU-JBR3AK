@@ -102,6 +102,7 @@ struct GlyphAtlas {
     pen_y: u32,
     row_h: u32,
     map: HashMap<(char, u32), GlyphSlot>,
+    icons: HashMap<(u16, u32), GlyphSlot>,
     uploads: Vec<GlyphUpload>,
     need_reset: bool,
     reset: bool,
@@ -115,6 +116,7 @@ impl GlyphAtlas {
             pen_y: 0,
             row_h: 0,
             map: HashMap::new(),
+            icons: HashMap::new(),
             uploads: Vec::new(),
             need_reset: false,
             reset: false,
@@ -128,6 +130,7 @@ impl GlyphAtlas {
             self.pen_y = 0;
             self.row_h = 0;
             self.map.clear();
+            self.icons.clear();
             self.uploads.clear();
             self.reset = true;
         }
@@ -212,6 +215,49 @@ impl GlyphAtlas {
             }
         }
         self.map.insert(key, slot);
+        slot
+    }
+
+    fn icon_slot(&mut self, icon: crate::ui::icons::Icon, size_phys: f32) -> GlyphSlot {
+        let px = (size_phys.round() as u32).clamp(16, 192);
+        let key = (icon as u16, px);
+        if let Some(s) = self.icons.get(&key) {
+            return *s;
+        }
+        let mut slot = GlyphSlot {
+            u0: 0.0,
+            v0: 0.0,
+            u1: 0.0,
+            v1: 0.0,
+            off_x: 0.0,
+            off_y: 0.0,
+            w: 0.0,
+            h: 0.0,
+            advance: 0.0,
+        };
+        if let Some((ax, ay)) = self.alloc(px, px) {
+            let svg = crate::ui::icon_paths::svg_path(icon);
+            let data = crate::ui::vector::rasterize_svg(svg, px);
+            let gx = ax + 1;
+            let gy = ay + 1;
+            let sz = self.size as f32;
+            slot.w = px as f32;
+            slot.h = px as f32;
+            slot.u0 = gx as f32 / sz;
+            slot.v0 = gy as f32 / sz;
+            slot.u1 = (gx + px) as f32 / sz;
+            slot.v1 = (gy + px) as f32 / sz;
+            self.uploads.push(GlyphUpload {
+                x: gx,
+                y: gy,
+                w: px,
+                h: px,
+                data,
+            });
+        } else {
+            self.need_reset = true;
+        }
+        self.icons.insert(key, slot);
         slot
     }
 }
@@ -1219,6 +1265,27 @@ fn push_draw(atlas: &mut GlyphAtlas, d: &Draw, scale: f32, full: Rect, out: &mut
                 extra: [*hue, *sat, 0.0, 0.0],
             });
         }
+        Draw::Icon {
+            r,
+            icon,
+            color,
+            rot,
+            clip,
+        } => {
+            if r.w <= 0.0 || r.h <= 0.0 || ((*color >> 24) & 0xFF) == 0 {
+                return;
+            }
+            let slot = atlas.icon_slot(*icon, r.w * scale);
+            if slot.w > 0.0 && slot.h > 0.0 {
+                out.push(Inst {
+                    rect: [r.x, r.y, r.w, r.h],
+                    params: [0.0, *rot, 0.0, 3.0],
+                    colors: [*color, *color, 0, 0],
+                    clip: clip_arr(*clip, full),
+                    extra: [slot.u0, slot.v0, slot.u1, slot.v1],
+                });
+            }
+        }
         Draw::Image { .. } | Draw::Blur { .. } => {}
     }
 }
@@ -1404,7 +1471,14 @@ fn fs_main(v: VOut) -> @location(0) vec4<f32> {
     let kind = i32(v.params.w + 0.5);
     let center = v.rect.xy + v.rect.zw * 0.5;
     if (kind == 3) {
-        let f = (w - v.rect.xy) / v.rect.zw;
+        let cc = cos(v.params.y);
+        let ss = sin(v.params.y);
+        let q = w - center;
+        let p = vec2<f32>(q.x * cc + q.y * ss, -q.x * ss + q.y * cc);
+        let f = (p + v.rect.zw * 0.5) / v.rect.zw;
+        if (f.x < 0.0 || f.y < 0.0 || f.x > 1.0 || f.y > 1.0) {
+            discard;
+        }
         let uv = mix(v.extra.xy, v.extra.zw, clamp(f, vec2<f32>(0.0), vec2<f32>(1.0)));
         let cov = textureSample(atlas_tex, atlas_samp, uv).r;
         let c = col(v.colors.x);

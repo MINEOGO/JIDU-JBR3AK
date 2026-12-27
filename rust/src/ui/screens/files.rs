@@ -12,11 +12,13 @@ pub fn draw(ui: &mut Ui, st: &AppState, uis: &UiState, ctx: &mut FrameCtx) {
     let vp = Rect::new(0.0, ctx.content_top, ui.vw, (ctx.content_bottom - ctx.content_top).max(1.0));
     let x = PAD;
     let w = ui.vw - PAD * 2.0;
-    let top_y = vp.y + 4.0;
+    let top_y = vp.y + 4.0 + uis.pull_offset * 0.55;
     let has_back = !st.fm_back_stack.is_empty() || st.fm_path != "/";
     let pad = 10.0;
-    let search_h = if uis.show_fm_search { 52.0 } else { 0.0 };
-    let sel_h = if st.fm_selection_mode { 56.0 } else { 0.0 };
+    let fms_t = uis.anim_fm_search.clamp(0.0, 1.0);
+    let sel_t = uis.anim_fm_sel.clamp(0.0, 1.0);
+    let search_h = 52.0 * fms_t;
+    let sel_h = 56.0 * sel_t;
     let top_card_h = pad + 36.0 + 8.0 + 36.0 + search_h + sel_h + pad;
 
     let card_r = Rect::new(x, top_y, w, top_card_h);
@@ -87,41 +89,47 @@ pub fn draw(ui: &mut Ui, st: &AppState, uis: &UiState, ctx: &mut FrameCtx) {
     });
     cy += 36.0;
 
-    if uis.show_fm_search {
-        cy += 8.0;
-        widgets::jidu_field(
-            ui,
-            uis,
-            Rect::new(cx, cy, cw, 44.0),
-            &st.fm_search,
-            &format!("Filter files in {}…", st.fm_path),
-            FieldId::FmSearch,
-            false,
-            true,
-        );
-        cy += 44.0;
+    if fms_t > 0.01 {
+        ui.with_clip(Rect::new(cx, cy, cw, search_h), |ui| {
+            ui.with_alpha(fms_t, |ui| {
+                widgets::jidu_field(
+                    ui,
+                    uis,
+                    Rect::new(cx, cy + 8.0, cw, 44.0),
+                    &st.fm_search,
+                    &format!("Filter files in {}…", st.fm_path),
+                    FieldId::FmSearch,
+                    false,
+                    true,
+                );
+            });
+        });
+        cy += search_h;
     }
 
-    if st.fm_selection_mode {
-        cy += 8.0;
-        let bar = Rect::new(cx, cy, cw, 48.0);
-        ui.rect(bar, 10.0, with_alpha(FIBER_BLUE, 0.14));
-        ui.ellipsized(&format!("{} selected", st.fm_selected_paths.len()), bar.x + 10.0, bar.y + 16.0, bar.w - 170.0, 12.0, FIBER_BLUE);
-        let copy_pw = widgets::jidu_pill_width("Copy Paths", false);
-        widgets::jidu_pill_rect(
-            ui,
-            uis,
-            Rect::new(bar.right() - 42.0 - copy_pw, bar.y + 6.0, copy_pw, 36.0),
-            "Copy Paths",
-            None,
-            FIBER_BLUE,
-            false,
-            false,
-            false,
-            !st.fm_selected_paths.is_empty(),
-            Action::FmCopySelected,
-        );
-        widgets::jidu_icon_button(ui, uis, bar.right() - 42.0, bar.y + 6.0, Icon::Close, INK_MUTED, false, false, true, Action::FmExitSelection);
+    if sel_t > 0.01 {
+        ui.with_clip(Rect::new(cx, cy, cw, sel_h), |ui| {
+            ui.with_alpha(sel_t, |ui| {
+                let bar = Rect::new(cx, cy + 8.0, cw, 48.0);
+                ui.rect(bar, 10.0, with_alpha(FIBER_BLUE, 0.14));
+                ui.ellipsized(&format!("{} selected", st.fm_selected_paths.len()), bar.x + 10.0, bar.y + 16.0, bar.w - 170.0, 12.0, FIBER_BLUE);
+                let copy_pw = widgets::jidu_pill_width("Copy Paths", false);
+                widgets::jidu_pill_rect(
+                    ui,
+                    uis,
+                    Rect::new(bar.right() - 42.0 - copy_pw, bar.y + 6.0, copy_pw, 36.0),
+                    "Copy Paths",
+                    None,
+                    FIBER_BLUE,
+                    false,
+                    false,
+                    false,
+                    !st.fm_selected_paths.is_empty(),
+                    Action::FmCopySelected,
+                );
+                widgets::jidu_icon_button(ui, uis, bar.right() - 42.0, bar.y + 6.0, Icon::Close, INK_MUTED, false, false, true, Action::FmExitSelection);
+            });
+        });
     }
 
     let mut list_top = card_r.bottom() + 10.0;
@@ -147,7 +155,7 @@ pub fn draw(ui: &mut Ui, st: &AppState, uis: &UiState, ctx: &mut FrameCtx) {
         } else {
             format!("No items match '{}'.", st.fm_search)
         };
-        empty_state(ui, uis, x, list_top, w, Icon::Folder, "Directory is empty", &sub, Some(("Refresh", Action::FmReload)));
+        empty_state(ui, uis, x, list_top, w, Icon::FolderOpen, "Directory is empty", &sub, Some(("Refresh", Action::FmReload)));
         ctx.record_scroll(ScrollId::Files, 0.0, list_vp.h);
         return;
     }
@@ -182,15 +190,18 @@ pub fn draw(ui: &mut Ui, st: &AppState, uis: &UiState, ctx: &mut FrameCtx) {
                         let mut tx = ir.x;
                         if st.fm_selection_mode {
                             let ccol = if selected { FIBER_BLUE } else { INK_DIM };
-                            ui.circle(tx + 9.0, ir.y + ir.h * 0.5, 9.0, with_alpha(ccol, 0.2));
-                            icons::draw(ui, Icon::Check, tx + 2.0, ir.y + ir.h * 0.5 - 7.0, 14.0, ccol);
+                            if selected {
+                                icons::draw(ui, Icon::CheckCircle, tx, ir.y + ir.h * 0.5 - 10.0, 20.0, FIBER_BLUE);
+                            } else {
+                                ui.stroke(Rect::new(tx + 2.0, ir.y + ir.h * 0.5 - 8.0, 16.0, 16.0), 8.0, ccol, 1.5);
+                            }
                             tx += 26.0;
                         }
                         let icon = match file_icon_for(e) {
                             FileIcon::Folder => Icon::Folder,
-                            FileIcon::Code => Icon::Terminal,
-                            FileIcon::Settings => Icon::Controls,
-                            FileIcon::Description => Icon::File,
+                            FileIcon::Code => Icon::Code,
+                            FileIcon::Settings => Icon::Settings,
+                            FileIcon::Description => Icon::Description,
                             FileIcon::File => Icon::File,
                         };
                         let tint = if e.is_dir { WARM_AMBER } else { SIGNAL_CYAN };

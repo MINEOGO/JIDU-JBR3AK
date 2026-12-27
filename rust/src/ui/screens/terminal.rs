@@ -46,82 +46,100 @@ pub fn draw(ui: &mut Ui, st: &AppState, uis: &UiState, ctx: &mut FrameCtx) {
         let w = (ui.vw - hpad * 2.0).max(200.0);
         let mut top_y = vp.y + 4.0;
 
-        if uis.term_show_search {
-            widgets::jidu_field(
-                ui,
-                uis,
-                Rect::new(x, top_y, w, 44.0),
-                &st.term_search_query,
-                "Search terminal output…",
-                FieldId::TermSearch,
-                false,
-                true,
-            );
-            top_y += 52.0;
-        }
-
-        if uis.term_show_style {
-            let sr = Rect::new(x, top_y, w, 52.0);
-            ui.rect(sr, 12.0, SURFACE1);
-            ui.stroke(sr, 12.0, BORDER_HAIR, 0.8);
-            let mut bx = sr.x + 12.0;
-            let by = sr.y + 8.0;
-            let sp = format!("{}sp", st.term_font_size_sp);
-            ui.text(&sp, bx, by + 10.0, 11.0, INK_MUTED);
-            bx += text_width(&sp, 11.0) + 8.0;
-            bx += widgets::jidu_pill_button(ui, uis, bx, by, "A-", None, INK_PRIMARY, false, false, false, true, Action::TermFont(-1)) + 6.0;
-            widgets::jidu_pill_button(ui, uis, bx, by, "A+", None, INK_PRIMARY, false, false, false, true, Action::TermFont(1));
-            let mut tx = sr.right() - 12.0;
-            for i in (0..3).rev() {
-                let pw = widgets::jidu_pill_width(THEME_NAMES[i], false);
-                tx -= pw;
-                widgets::jidu_pill_rect(
-                    ui,
-                    uis,
-                    Rect::new(tx, by, pw, 36.0),
-                    THEME_NAMES[i],
-                    None,
-                    THEME_TEXT[i],
-                    st.term_theme_idx == i,
-                    false,
-                    false,
-                    true,
-                    Action::TermTheme(i),
-                );
-                tx -= 6.0;
-            }
-            top_y += 60.0;
-        }
-
-        if uis.term_show_history && !st.term_history.is_empty() {
-            let hr = Rect::new(x, top_y, w, 66.0);
-            ui.rect(hr, 12.0, SURFACE1);
-            ui.stroke(hr, 12.0, BORDER_HAIR, 0.8);
-            ui.text("Recent Commands", hr.x + 10.0, hr.y + 7.0, 11.0, INK_MUTED);
-            ui.with_clip(Rect::new(hr.x + 8.0, hr.y + 23.0, hr.w - 16.0, 38.0), |ui| {
-                let mut hx = hr.x + 8.0;
-                for (i, cmd) in st.term_history.iter().enumerate() {
-                    let pw = widgets::jidu_pill_width(cmd, false).min(180.0);
-                    if hx > hr.right() - 8.0 {
-                        break;
-                    }
-                    widgets::jidu_pill_rect(
+        let ts_t = uis.anim_term_search.clamp(0.0, 1.0);
+        if ts_t > 0.01 {
+            let h = 52.0 * ts_t;
+            ui.with_clip(Rect::new(x, top_y, w, h), |ui| {
+                ui.with_alpha(ts_t, |ui| {
+                    widgets::jidu_field(
                         ui,
                         uis,
-                        Rect::new(hx, hr.y + 23.0, pw, 36.0),
-                        cmd,
-                        None,
-                        FIBER_BLUE,
-                        false,
-                        false,
+                        Rect::new(x, top_y, w, 44.0),
+                        &st.term_search_query,
+                        "Search terminal output…",
+                        FieldId::TermSearch,
                         false,
                         true,
-                        Action::TermHistory(i),
                     );
-                    hx += pw + 6.0;
-                }
+                });
             });
-            top_y += 74.0;
+            top_y += h;
+        }
+
+        let sty_t = uis.anim_term_style.clamp(0.0, 1.0);
+        if sty_t > 0.01 {
+            let h = 60.0 * sty_t;
+            ui.with_clip(Rect::new(x, top_y, w, h), |ui| {
+                ui.with_alpha(sty_t, |ui| {
+                    let sr = Rect::new(x, top_y, w, 52.0);
+                    ui.rect(sr, 12.0, SURFACE1);
+                    ui.stroke(sr, 12.0, BORDER_HAIR, 0.8);
+                    let mut bx = sr.x + 12.0;
+                    let by = sr.y + 8.0;
+                    let sp = format!("{}sp", st.term_font_size_sp);
+                    ui.text(&sp, bx, by + 10.0, 11.0, INK_MUTED);
+                    bx += text_width(&sp, 11.0) + 8.0;
+                    bx += widgets::jidu_pill_button(ui, uis, bx, by, "A-", None, INK_PRIMARY, false, false, false, true, Action::TermFont(-1)) + 6.0;
+                    widgets::jidu_pill_button(ui, uis, bx, by, "A+", None, INK_PRIMARY, false, false, false, true, Action::TermFont(1));
+                    let mut tx = sr.right() - 12.0;
+                    for i in (0..3).rev() {
+                        let pw = widgets::jidu_pill_width(THEME_NAMES[i], false);
+                        tx -= pw;
+                        widgets::jidu_pill_rect(
+                            ui,
+                            uis,
+                            Rect::new(tx, by, pw, 36.0),
+                            THEME_NAMES[i],
+                            None,
+                            THEME_TEXT[i],
+                            st.term_theme_idx == i,
+                            false,
+                            false,
+                            true,
+                            Action::TermTheme(i),
+                        );
+                        tx -= 6.0;
+                    }
+                });
+            });
+            top_y += h;
+        }
+
+        let th_t = uis.anim_term_hist.clamp(0.0, 1.0);
+        if th_t > 0.01 && !st.term_history.is_empty() {
+            let h = 74.0 * th_t;
+            ui.with_clip(Rect::new(x, top_y, w, h), |ui| {
+                ui.with_alpha(th_t, |ui| {
+                    let hr = Rect::new(x, top_y, w, 66.0);
+                    ui.rect(hr, 12.0, SURFACE1);
+                    ui.stroke(hr, 12.0, BORDER_HAIR, 0.8);
+                    ui.text("Recent Commands", hr.x + 10.0, hr.y + 7.0, 11.0, INK_MUTED);
+                    ui.with_clip(Rect::new(hr.x + 8.0, hr.y + 23.0, hr.w - 16.0, 38.0), |ui| {
+                        let mut hx = hr.x + 8.0;
+                        for (i, cmd) in st.term_history.iter().enumerate() {
+                            let pw = widgets::jidu_pill_width(cmd, false).min(180.0);
+                            if hx > hr.right() - 8.0 {
+                                break;
+                            }
+                            widgets::jidu_pill_rect(
+                                ui,
+                                uis,
+                                Rect::new(hx, hr.y + 23.0, pw, 36.0),
+                                cmd,
+                                None,
+                                FIBER_BLUE,
+                                false,
+                                false,
+                                false,
+                                true,
+                                Action::TermHistory(i),
+                            );
+                            hx += pw + 6.0;
+                        }
+                    });
+                });
+            });
+            top_y += h;
         }
 
         let q = st.term_cmd.trim();
@@ -277,7 +295,7 @@ fn draw_console(ui: &mut Ui, st: &AppState, uis: &UiState, ctx: &mut FrameCtx, c
     bx += 40.0;
     widgets::jidu_icon_button(ui, uis, bx, by, Icon::Save, INK_MUTED, false, false, true, Action::TermSave);
     bx += 40.0;
-    widgets::jidu_icon_button(ui, uis, bx, by, Icon::Trash, INK_MUTED, false, false, true, Action::TermClear);
+    widgets::jidu_icon_button(ui, uis, bx, by, Icon::ClearAll, INK_MUTED, false, false, true, Action::TermClear);
 
     let mut body_top = header.bottom();
     if running {
@@ -316,7 +334,7 @@ fn draw_console(ui: &mut Ui, st: &AppState, uis: &UiState, ctx: &mut FrameCtx, c
             uis,
             con.right() - 48.0,
             con.bottom() - 48.0,
-            Icon::ChevronDown,
+            Icon::KeyboardArrowDown,
             FIBER_BLUE,
             false,
             false,

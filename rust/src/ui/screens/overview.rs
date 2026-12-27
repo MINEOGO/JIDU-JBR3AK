@@ -16,7 +16,7 @@ pub fn draw(ui: &mut Ui, st: &AppState, uis: &UiState, ctx: &mut FrameCtx) {
         ui.translate_y = -off;
         let x = PAD;
         let w = ui.vw - PAD * 2.0;
-        let mut y = vp.y + 4.0;
+        let mut y = vp.y + 4.0 + uis.pull_offset * 0.55;
         let gap = if st.compact_dashboard { 9.0 } else { 12.0 };
 
         let compact_sel = st.compact_dashboard;
@@ -62,11 +62,11 @@ pub fn draw(ui: &mut Ui, st: &AppState, uis: &UiState, ctx: &mut FrameCtx) {
         );
         y += 36.0;
 
-        if uis.widgets_open {
-            y += 8.0;
+        let wt = uis.anim_widgets.clamp(0.0, 1.0);
+        if wt > 0.01 {
             let mut px = x;
-            let mut py = y;
-            for (lbl, on, act) in [
+            let mut lines = 1usize;
+            for (lbl, on, _) in [
                 ("Telemetry Charts", st.show_chart_widget, Action::ToggleChartWidget),
                 ("Flash Storage", st.show_storage_widget, Action::ToggleStorageWidget),
                 ("Jailbreak Exploit", st.show_unlock_widget, Action::ToggleUnlockWidget),
@@ -74,25 +74,45 @@ pub fn draw(ui: &mut Ui, st: &AppState, uis: &UiState, ctx: &mut FrameCtx) {
                 let pw = widgets::jidu_pill_width(lbl, on);
                 if px + pw > x + w && px > x {
                     px = x;
-                    py += 42.0;
+                    lines += 1;
                 }
-                widgets::jidu_pill_button(
-                    ui,
-                    uis,
-                    px,
-                    py,
-                    lbl,
-                    None,
-                    if on { ROOT_GREEN } else { INK_MUTED },
-                    on,
-                    false,
-                    on,
-                    true,
-                    act,
-                );
                 px += pw + 6.0;
             }
-            y = py + 36.0;
+            let full_h = 8.0 + lines as f32 * 36.0 + (lines - 1) as f32 * 6.0;
+            let vis_h = full_h * wt;
+            ui.with_clip(Rect::new(x, y, w, vis_h), |ui| {
+                ui.with_alpha(wt, |ui| {
+                    let mut px = x;
+                    let mut py = y + 8.0;
+                    for (lbl, on, act) in [
+                        ("Telemetry Charts", st.show_chart_widget, Action::ToggleChartWidget),
+                        ("Flash Storage", st.show_storage_widget, Action::ToggleStorageWidget),
+                        ("Jailbreak Exploit", st.show_unlock_widget, Action::ToggleUnlockWidget),
+                    ] {
+                        let pw = widgets::jidu_pill_width(lbl, on);
+                        if px + pw > x + w && px > x {
+                            px = x;
+                            py += 42.0;
+                        }
+                        widgets::jidu_pill_button(
+                            ui,
+                            uis,
+                            px,
+                            py,
+                            lbl,
+                            None,
+                            if on { ROOT_GREEN } else { INK_MUTED },
+                            on,
+                            false,
+                            on,
+                            true,
+                            act,
+                        );
+                        px += pw + 6.0;
+                    }
+                });
+            });
+            y += vis_h;
         }
 
         y += gap;
@@ -128,7 +148,9 @@ fn router_card(ui: &mut Ui, st: &AppState, uis: &UiState, x: f32, y: f32, w: f32
     } else {
         0.0
     };
-    let details_h = if uis.conn_details_open { 1.0 + 8.0 * 4.0 + 18.0 * 3.0 + gap } else { 0.0 };
+    let dt = uis.anim_conn_details.clamp(0.0, 1.0);
+    let details_full_h = 1.0 + 8.0 * 4.0 + 18.0 * 3.0 + gap;
+    let details_h = details_full_h * dt;
     let boot_h = 58.0;
     let card_h = pad + 36.0 + gap + 40.0 + gap + err_h + details_h + boot_h + pad;
 
@@ -174,7 +196,7 @@ fn router_card(ui: &mut Ui, st: &AppState, uis: &UiState, x: f32, y: f32, w: f32
         };
         ui.rect(Rect::new(cx, cy, 40.0, 40.0), 11.0, SURFACE2);
         ui.stroke(Rect::new(cx, cy, 40.0, 40.0), 11.0, BORDER_HAIR, 0.8);
-        icons::draw(ui, Icon::Globe, cx + 10.0, cy + 10.0, 20.0, tint);
+        icons::draw(ui, Icon::Router, cx + 10.0, cy + 10.0, 20.0, tint);
 
         let badge_color = if st.is_verified {
             ROOT_GREEN
@@ -209,18 +231,9 @@ fn router_card(ui: &mut Ui, st: &AppState, uis: &UiState, x: f32, y: f32, w: f32
             let line = format!("Session {} • {}ms ({})", fmt_session(secs), st.latency_ms, q);
             ui.ellipsized(&line, cx + 51.0, cy + 25.0, cw - 96.0, 11.0, INK_MUTED);
         }
-        widgets::jidu_icon_button(
-            ui,
-            uis,
-            cx + cw - 36.0,
-            cy + 2.0,
-            if uis.conn_details_open { Icon::ChevronDown } else { Icon::ChevronRight },
-            INK_MUTED,
-            false,
-            false,
-            true,
-            Action::ToggleConnDetails,
-        );
+        let det_rot = -std::f32::consts::FRAC_PI_2 * (1.0 - dt);
+        icons::draw_rot(ui, Icon::ChevronDown, cx + cw - 28.0, cy + 10.0, 20.0, INK_MUTED, det_rot);
+        ui.hit(Action::ToggleConnDetails, Rect::new(cx + cw - 36.0, cy + 2.0, 36.0, 36.0));
         cy += 40.0 + gap;
 
         if let Some(err) = &st.verify_error {
@@ -230,23 +243,27 @@ fn router_card(ui: &mut Ui, st: &AppState, uis: &UiState, x: f32, y: f32, w: f32
             }
         }
 
-        if uis.conn_details_open {
-            ui.rect(Rect::new(cx, cy, cw, 0.7), 0.0, BORDER_HAIR);
-            cy += 9.0;
-            kv_row(ui, cx, cy, cw, "Target Gateway", &st.target_host, INK_PRIMARY);
-            cy += 24.0;
-            kv_row(ui, cx, cy, cw, "Router Model", &st.model_text, INK_PRIMARY);
-            cy += 24.0;
-            kv_row(
-                ui,
-                cx,
-                cy,
-                cw,
-                "Root Account",
-                if st.is_verified { "uid=0 (root)" } else { "Unverified" },
-                if st.is_verified { ROOT_GREEN } else { INK_DIM },
-            );
-            cy += 24.0 + gap;
+        if dt > 0.01 {
+            ui.with_clip(Rect::new(cx, cy, cw, details_h), |ui| {
+                ui.with_alpha(dt, |ui| {
+                    ui.rect(Rect::new(cx, cy, cw, 0.7), 0.0, BORDER_HAIR);
+                    let mut dy = cy + 9.0;
+                    kv_row(ui, cx, dy, cw, "Target Gateway", &st.target_host, INK_PRIMARY);
+                    dy += 24.0;
+                    kv_row(ui, cx, dy, cw, "Router Model", &st.model_text, INK_PRIMARY);
+                    dy += 24.0;
+                    kv_row(
+                        ui,
+                        cx,
+                        dy,
+                        cw,
+                        "Root Account",
+                        if st.is_verified { "uid=0 (root)" } else { "Unverified" },
+                        if st.is_verified { ROOT_GREEN } else { INK_DIM },
+                    );
+                });
+            });
+            cy += details_h;
         }
 
         let row = Rect::new(cx, cy, cw, boot_h);
@@ -277,8 +294,10 @@ fn telemetry_card(ui: &mut Ui, st: &AppState, uis: &UiState, x: f32, y: f32, w: 
     let is_shimmer = st.verifying && st.telemetry_pulse == 0;
     let tile1_h = 114.0;
     let tile2_h = 126.0;
-    let sys_exp_h = if uis.expand_sys_tele { 34.0 + gap } else { 0.0 };
-    let net_exp_h = if uis.expand_net_tele { 52.0 + gap } else { 0.0 };
+    let st_t = uis.anim_sys_tele.clamp(0.0, 1.0);
+    let nt_t = uis.anim_net_tele.clamp(0.0, 1.0);
+    let sys_exp_h = (34.0 + gap) * st_t;
+    let net_exp_h = (52.0 + gap) * nt_t;
     let body_h = if is_shimmer {
         20.0 + gap + 68.0
     } else {
@@ -381,12 +400,16 @@ fn telemetry_card(ui: &mut Ui, st: &AppState, uis: &UiState, x: f32, y: f32, w: 
         });
         cy += tile1_h + gap;
 
-        if uis.expand_sys_tele {
-            let sr = Rect::new(cx, cy, cw, 34.0);
-            ui.rect(sr, 10.0, SURFACE2);
-            ui.text(&format!("RAM Total: {}", st.ram_total_label), sr.x + 12.0, sr.y + 9.5, 11.0, INK_MUTED);
-            ui.text_r(&format!("Load Avg: {}", st.load_text), sr.right() - 12.0, sr.y + 9.5, 11.0, INK_PRIMARY);
-            cy += 34.0 + gap;
+        if st_t > 0.01 {
+            ui.with_clip(Rect::new(cx, cy, cw, sys_exp_h), |ui| {
+                ui.with_alpha(st_t, |ui| {
+                    let sr = Rect::new(cx, cy, cw, 34.0);
+                    ui.rect(sr, 10.0, SURFACE2);
+                    ui.text(&format!("RAM Total: {}", st.ram_total_label), sr.x + 12.0, sr.y + 9.5, 11.0, INK_MUTED);
+                    ui.text_r(&format!("Load Avg: {}", st.load_text), sr.right() - 12.0, sr.y + 9.5, 11.0, INK_PRIMARY);
+                });
+            });
+            cy += sys_exp_h;
         }
 
         let dl_r = Rect::new(cx, cy, tw, tile2_h);
@@ -424,26 +447,30 @@ fn telemetry_card(ui: &mut Ui, st: &AppState, uis: &UiState, x: f32, y: f32, w: 
         });
         cy += tile2_h;
 
-        if uis.expand_net_tele {
-            cy += gap;
-            let sr = Rect::new(cx, cy, cw, 52.0);
-            ui.rect(sr, 10.0, SURFACE2);
-            let range_txt = ["Last 30s", "Last 2m", "Last 10m"][st.telemetry_range_idx.min(2)];
-            ui.text(&format!("Range: {range_txt}"), sr.x + 12.0, sr.y + 19.0, 11.0, INK_MUTED);
-            let pw = widgets::jidu_pill_width("Sample Now", false);
-            widgets::jidu_pill_rect(
-                ui,
-                uis,
-                Rect::new(sr.right() - pw - 10.0, sr.y + 8.0, pw, 36.0),
-                "Sample Now",
-                None,
-                FIBER_BLUE,
-                false,
-                false,
-                false,
-                st.is_verified,
-                Action::SampleNow,
-            );
+        if nt_t > 0.01 {
+            ui.with_clip(Rect::new(cx, cy, cw, net_exp_h), |ui| {
+                ui.with_alpha(nt_t, |ui| {
+                    let ny = cy + gap;
+                    let sr = Rect::new(cx, ny, cw, 52.0);
+                    ui.rect(sr, 10.0, SURFACE2);
+                    let range_txt = ["Last 30s", "Last 2m", "Last 10m"][st.telemetry_range_idx.min(2)];
+                    ui.text(&format!("Range: {range_txt}"), sr.x + 12.0, sr.y + 19.0, 11.0, INK_MUTED);
+                    let pw = widgets::jidu_pill_width("Sample Now", false);
+                    widgets::jidu_pill_rect(
+                        ui,
+                        uis,
+                        Rect::new(sr.right() - pw - 10.0, sr.y + 8.0, pw, 36.0),
+                        "Sample Now",
+                        None,
+                        FIBER_BLUE,
+                        false,
+                        false,
+                        false,
+                        st.is_verified,
+                        Action::SampleNow,
+                    );
+                });
+            });
         }
     })
 }
@@ -453,13 +480,14 @@ fn storage_card(ui: &mut Ui, st: &AppState, uis: &UiState, x: f32, y: f32, w: f3
     let gap = if st.compact_dashboard { 8.0 } else { 12.0 };
     let cw = w - pad * 2.0;
     let warn = st.disk_pct >= 85;
-    let det_lines = if uis.show_disk_details && !st.disk_details.is_empty() {
+    let dd_t = uis.anim_disk_details.clamp(0.0, 1.0);
+    let det_lines = if !st.disk_details.is_empty() {
         wrap_text(&st.disk_details, 10.0, cw - 20.0).len()
     } else {
         0
     };
-    let det_h = if uis.show_disk_details && !st.disk_details.is_empty() {
-        (det_lines as f32 * 14.5 + 20.0) + gap
+    let det_h = if !st.disk_details.is_empty() && dd_t > 0.01 {
+        ((det_lines as f32 * 14.5 + 20.0) + gap) * dd_t
     } else {
         0.0
     };
@@ -505,17 +533,21 @@ fn storage_card(ui: &mut Ui, st: &AppState, uis: &UiState, x: f32, y: f32, w: f3
         ui.hit(Action::ToggleDiskDetails, tap);
         cy += 18.0 + gap;
 
-        if uis.show_disk_details && !st.disk_details.is_empty() {
+        if dd_t > 0.01 && !st.disk_details.is_empty() {
             let lines = wrap_text(&st.disk_details, 10.0, cw - 20.0);
             let bh = lines.len() as f32 * 14.5 + 20.0;
-            let br = Rect::new(cx, cy, cw, bh);
-            ui.rect(br, 10.0, CONSOLE);
-            ui.stroke(br, 10.0, BORDER_HAIR, 0.8);
-            let mut ly = br.y + 10.0;
-            for l in &lines {
-                ui.text(l, br.x + 10.0, ly, 10.0, INK_MUTED);
-                ly += 14.5;
-            }
+            ui.with_clip(Rect::new(cx, cy, cw, bh * dd_t), |ui| {
+                ui.with_alpha(dd_t, |ui| {
+                    let br = Rect::new(cx, cy, cw, bh);
+                    ui.rect(br, 10.0, CONSOLE);
+                    ui.stroke(br, 10.0, BORDER_HAIR, 0.8);
+                    let mut ly = br.y + 10.0;
+                    for l in &lines {
+                        ui.text(l, br.x + 10.0, ly, 10.0, INK_MUTED);
+                        ly += 14.5;
+                    }
+                });
+            });
         }
     })
 }
@@ -526,13 +558,13 @@ fn jailbreak_card(ui: &mut Ui, st: &AppState, uis: &UiState, x: f32, y: f32, w: 
     let cw = w - pad * 2.0;
     let show_ssh = st.is_jailbroken || st.is_verified;
     let con_h = uis.exploit_log_h;
-    let body_h = if uis.unlock_card_open {
+    let uc_t = uis.anim_unlock_card.clamp(0.0, 1.0);
+    let body_full_h = {
         let prog_h = if st.busy && st.exploit_progress > 0.0 { 6.0 + gap } else { 0.0 };
         let ssh_h = if show_ssh { gap + 48.0 } else { 0.0 };
         gap + 66.0 + gap + 44.0 + gap + prog_h + 28.0 + con_h + ssh_h
-    } else {
-        0.0
     };
+    let body_h = body_full_h * uc_t;
     let card_h = pad + 26.0 + body_h + pad;
 
     jidu_section_card(ui, uis, 0, 3, x, y, w, card_h, |ui, cy0| {
@@ -544,19 +576,23 @@ fn jailbreak_card(ui: &mut Ui, st: &AppState, uis: &UiState, x: f32, y: f32, w: 
             let bw = text_width(&pct, 10.0) + 34.0;
             widgets::jidu_status_badge(ui, cx + cw - 28.0 - bw, cy + 1.0, &pct, FIBER_BLUE, true, time);
         }
-        icons::draw(
+        icons::draw_rot(
             ui,
-            if uis.unlock_card_open { Icon::ChevronDown } else { Icon::ChevronRight },
+            Icon::ChevronDown,
             cx + cw - 20.0,
             cy + 2.0,
             20.0,
             INK_MUTED,
+            -std::f32::consts::FRAC_PI_2 * (1.0 - uc_t),
         );
         ui.hit(Action::ToggleUnlockCard, Rect::new(cx, cy - 4.0, cw, 30.0));
-        if !uis.unlock_card_open {
+        if uc_t <= 0.01 {
             return;
         }
-        cy += 26.0 + gap;
+        cy += 26.0;
+        ui.with_clip(Rect::new(cx, cy, cw, body_h), |ui| {
+            ui.with_alpha(uc_t, |ui| {
+                cy += gap;
 
         let fgap = 10.0;
         let fw1 = (cw - fgap) * 1.15 / 2.0;
@@ -647,5 +683,7 @@ fn jailbreak_card(ui: &mut Ui, st: &AppState, uis: &UiState, x: f32, y: f32, w: 
                 Action::CopySshCommand,
             );
         }
+            });
+        });
     })
 }

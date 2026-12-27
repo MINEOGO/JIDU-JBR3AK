@@ -48,7 +48,9 @@ pub fn jidu_primary_button(
         ui.grad(r, 12.0, top, bot);
         ui.stroke(r, 12.0, with_alpha(0x45FFFFFF, a), 0.8);
         if pressed {
-            ui.circle(uis.press_pos.0, uis.press_pos.1, (r.w * 0.32).min(46.0), 0x26FFFFFF);
+            ui.with_clip(r, |ui| {
+                ui.circle(uis.press_pos.0, uis.press_pos.1, (r.w * 0.32).min(46.0), 0x26FFFFFF);
+            });
         }
         let sz = 14.0;
         let tw = text_width(label, sz);
@@ -115,7 +117,9 @@ pub fn jidu_pill_rect(
         ui.rect(r, 10.0, bg);
         ui.stroke(r, 10.0, rim, 0.8);
         if pressed {
-            ui.circle(uis.press_pos.0, uis.press_pos.1, (r.w * 0.28).min(34.0), 0x22FFFFFF);
+            ui.with_clip(r, |ui| {
+                ui.circle(uis.press_pos.0, uis.press_pos.1, (r.w * 0.28).min(34.0), 0x22FFFFFF);
+            });
         }
         let fg = if !enabled {
             INK_DIM
@@ -244,7 +248,9 @@ pub fn jidu_action_tile(
         ui.rect(r, 12.0, bg);
         ui.stroke(r, 12.0, rim, 0.8);
         if pressed {
-            ui.circle(uis.press_pos.0, uis.press_pos.1, (r.w * 0.3).min(36.0), 0x20FFFFFF);
+            ui.with_clip(r, |ui| {
+                ui.circle(uis.press_pos.0, uis.press_pos.1, (r.w * 0.3).min(36.0), 0x20FFFFFF);
+            });
         }
         let br = Rect::new(r.x + 10.0, r.y + (r.h - 28.0) * 0.5, 28.0, 28.0);
         ui.rect(br, 8.0, with_alpha(badge_color, if enabled { 1.0 } else { 0.4 }));
@@ -300,7 +306,9 @@ pub fn interactive_row_card<F: FnOnce(&mut Ui, Rect)>(
         ui.rect(r, 14.0, bg);
         ui.stroke(r, 14.0, rim, if selected { 1.1 } else { 0.8 });
         if pressed {
-            ui.circle(uis.press_pos.0, uis.press_pos.1, (r.w * 0.25).min(42.0), 0x1AFFFFFF);
+            ui.with_clip(r, |ui| {
+                ui.circle(uis.press_pos.0, uis.press_pos.1, (r.w * 0.25).min(42.0), 0x1AFFFFFF);
+            });
         }
         f(ui, r.inset(12.0, 12.0));
     });

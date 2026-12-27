@@ -168,9 +168,14 @@ impl Root {
         if self.width_px <= 1 || self.height_px <= 1 {
             return;
         }
-        let moving = (app.uis.page_pos - app.uis.page_target as f32).abs() > 0.0005;
-        let motion = if moving {
-            (app.uis.page_velocity.abs() * 0.022).clamp(0.0, 18.0)
+        let moving = (app.uis.page_pos - app.uis.page_target as f32).abs() > 0.002 || app.is_dragging_pager();
+        let motion_dp = if moving {
+            (app.uis.page_velocity * 0.75 * 5.0).clamp(0.0, 5.0)
+        } else {
+            0.0
+        };
+        let motion = if motion_dp > 0.8 {
+            motion_dp * app.scale
         } else {
             0.0
         };
@@ -396,6 +401,9 @@ impl ApplicationHandler<()> for Root {
                 if let Some(app) = &mut self.app {
                     app.scroll_wheel(-dy, true);
                 }
+                if let Some(view) = &self.view {
+                    view.window.request_redraw();
+                }
             }
             WindowEvent::KeyboardInput { event, .. } => {
                 if event.state != ElementState::Pressed {
@@ -502,27 +510,21 @@ impl ApplicationHandler<()> for Root {
         } else {
             false
         };
-        let (changed, was_anim, anim) = match &mut self.app {
+        let (changed, was_anim, anim, wait) = match &mut self.app {
             Some(app) => {
                 let was = app.is_animating();
                 let ch = app.pump(dt);
-                (ch, was, app.is_animating())
+                (ch, was, app.is_animating(), app.idle_wait())
             }
-            None => (false, false, false),
+            None => (false, false, false, Duration::from_millis(250)),
         };
         if changed || insets_changed || was_anim || anim {
-            self.render();
+            if let Some(view) = &self.view {
+                view.window.request_redraw();
+            }
         }
         self.log_stats();
-        if anim {
-            event_loop.set_control_flow(ControlFlow::WaitUntil(
-                Instant::now() + Duration::from_millis(8),
-            ));
-        } else {
-            event_loop.set_control_flow(ControlFlow::WaitUntil(
-                Instant::now() + Duration::from_millis(250),
-            ));
-        }
+        event_loop.set_control_flow(ControlFlow::WaitUntil(Instant::now() + wait));
     }
 }
 

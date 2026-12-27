@@ -17,7 +17,7 @@ pub fn draw(ui: &mut Ui, st: &AppState, uis: &UiState, ctx: &mut FrameCtx) {
         ui.translate_y = -off;
         let x = PAD;
         let w = ui.vw - PAD * 2.0;
-        let mut y = vp.y + 4.0;
+        let mut y = vp.y + 4.0 + uis.pull_offset * 0.55;
         let n = uis.anim_dev_count.round() as usize;
         let labels = [format!("Devices ({n})"), "Firewall".to_string(), "Diagnostics".to_string()];
         let refs: Vec<&str> = labels.iter().map(|s| s.as_str()).collect();
@@ -127,10 +127,10 @@ fn devices_tab(ui: &mut Ui, st: &AppState, uis: &UiState, ctx: &mut FrameCtx, x:
                 Some(Action::DeviceDetails(d.mac.clone())),
                 |ui, ir| {
                     let ico = match device_icon_for(&d.name) {
-                        DeviceIcon::Phone => Icon::Device,
-                        DeviceIcon::Computer => Icon::Cpu,
-                        DeviceIcon::Tv => Icon::Gauge,
-                        DeviceIcon::Router => Icon::Globe,
+                        DeviceIcon::Phone => Icon::Phone,
+                        DeviceIcon::Computer => Icon::Computer,
+                        DeviceIcon::Tv => Icon::Tv,
+                        DeviceIcon::Router => Icon::Router,
                         DeviceIcon::Other => Icon::Device,
                     };
                     let icon_box = Rect::new(ir.x, ir.y + 3.0, 34.0, 34.0);
@@ -207,12 +207,9 @@ fn firewall_tab(ui: &mut Ui, st: &AppState, uis: &UiState, ctx: &mut FrameCtx, x
     let filter = filter_rules(&st.fw_rules, &st.fw_query);
     let nat = filter_rules(&st.redir_rules, &st.fw_query);
 
+    let tip_t = uis.anim_https_tip.clamp(0.0, 1.0);
     let tip_txt = "HTTPS (443) redirects trigger a browser TLS warning unless the destination serves a trusted certificate.";
-    let tip_h = if uis.show_https_tooltip {
-        wrap_text(tip_txt, 11.0, cw - 20.0).len() as f32 * 15.0 + 20.0 + gap
-    } else {
-        0.0
-    };
+    let tip_h = (wrap_text(tip_txt, 11.0, cw - 20.0).len() as f32 * 15.0 + 20.0 + gap) * tip_t;
     let err_h = if let Some(err) = &st.fw_error {
         let tw = cw - 38.0 - 88.0;
         let lines = wrap_text(err, 12.0, tw.max(60.0)).len();
@@ -257,18 +254,22 @@ fn firewall_tab(ui: &mut Ui, st: &AppState, uis: &UiState, ctx: &mut FrameCtx, x
         widgets::jidu_action_tile(ui, uis, Rect::new(cx, cy, cw, 48.0), Icon::Plus, "Add HTTP / HTTPS Traffic Redirect", WARM_AMBER, false, false, None, true, Action::OpenRedirect);
         cy += 48.0 + gap;
 
-        if uis.show_https_tooltip {
+        if tip_t > 0.01 {
             let lines = wrap_text(tip_txt, 11.0, cw - 20.0);
             let th = lines.len() as f32 * 15.0 + 20.0;
-            let tr = Rect::new(cx, cy, cw, th);
-            ui.rect(tr, 10.0, with_alpha(WARM_AMBER, 0.14));
-            ui.stroke(tr, 10.0, with_alpha(WARM_AMBER, 0.35), 0.8);
-            let mut ty = tr.y + 10.0;
-            for l in &lines {
-                ui.text(l, tr.x + 10.0, ty, 11.0, WARM_AMBER);
-                ty += 15.0;
-            }
-            cy += th + gap;
+            ui.with_clip(Rect::new(cx, cy, cw, th * tip_t), |ui| {
+                ui.with_alpha(tip_t, |ui| {
+                    let tr = Rect::new(cx, cy, cw, th);
+                    ui.rect(tr, 10.0, with_alpha(WARM_AMBER, 0.14));
+                    ui.stroke(tr, 10.0, with_alpha(WARM_AMBER, 0.35), 0.8);
+                    let mut ty = tr.y + 10.0;
+                    for l in &lines {
+                        ui.text(l, tr.x + 10.0, ty, 11.0, WARM_AMBER);
+                        ty += 15.0;
+                    }
+                });
+            });
+            cy += tip_h;
         }
 
         widgets::jidu_field(ui, uis, Rect::new(cx, cy, cw, 44.0), &st.fw_query, "Filter rules (IP, port, MAC)…", FieldId::FwFilter, false, true);
@@ -365,7 +366,7 @@ fn diagnostics_tab(ui: &mut Ui, st: &AppState, uis: &UiState, ctx: &mut FrameCtx
         widgets::jidu_field(ui, uis, Rect::new(cx, cy + 22.0, cw, 44.0), &st.net_host, "1.1.1.1", FieldId::NetHost, false, false);
         cy += 66.0 + gap;
 
-        let tools = [("Ping", Icon::Scan), ("Trace", Icon::Redirect), ("DNS", Icon::Globe)];
+        let tools = [("Ping", Icon::Scan), ("Trace", Icon::Redirect), ("DNS", Icon::Dns)];
         let pw = (cw - 16.0) / 3.0;
         let running = st.active_diag_tool.is_some();
         for (i, (lbl, ico)) in tools.iter().enumerate() {
@@ -421,48 +422,58 @@ fn diagnostics_tab(ui: &mut Ui, st: &AppState, uis: &UiState, ctx: &mut FrameCtx
             let out_lines = if exp { wrap_text(&entry.output, 10.0, cw - 24.0).len().min(6) as f32 * 14.0 + 8.0 } else { 0.0 };
             list_h += 46.0 + out_lines;
         }
-        let h_card = if uis.show_diag_history {
-            pad + 26.0 + gap + list_h + pad
-        } else {
-            pad + 26.0 + pad
-        };
+        let dh_t = uis.anim_diag_hist.clamp(0.0, 1.0);
+        let h_card = pad + 26.0 + (gap + list_h) * dh_t + pad;
         next_y = jidu_section_card(ui, uis, 2, 1, x, next_y, w, h_card, |ui, cy0| {
             let cx = x + pad;
             let mut cy = cy0 + pad;
             ui.text("Diagnostic History", cx, cy + 2.0, 14.0, INK_PRIMARY);
-            icons::draw(ui, if uis.show_diag_history { Icon::ChevronDown } else { Icon::ChevronRight }, cx + cw - 20.0, cy + 2.0, 20.0, INK_MUTED);
+            icons::draw_rot(
+                ui,
+                Icon::ChevronDown,
+                cx + cw - 20.0,
+                cy + 2.0,
+                20.0,
+                INK_MUTED,
+                -std::f32::consts::FRAC_PI_2 * (1.0 - dh_t),
+            );
             ui.hit(Action::ToggleDiagHistory, Rect::new(cx, cy - 4.0, cw, 30.0));
-            if !uis.show_diag_history {
+            if dh_t <= 0.01 {
                 return;
             }
-            cy += 26.0 + gap;
-            for (idx, entry) in st.diag_history.iter().enumerate() {
-                if idx > 0 {
+            cy += 26.0;
+            ui.with_clip(Rect::new(cx, cy, cw, (gap + list_h) * dh_t), |ui| {
+                ui.with_alpha(dh_t, |ui| {
                     cy += gap;
-                }
-                let exp = uis.expanded_diag_idx == Some(idx);
-                let out_lines = if exp {
-                    wrap_text(&entry.output, 10.0, cw - 24.0).into_iter().take(6).collect::<Vec<_>>()
-                } else {
-                    Vec::new()
-                };
-                let rh = 46.0 + if exp { out_lines.len() as f32 * 14.0 + 8.0 } else { 0.0 };
-                let r = Rect::new(cx, cy, cw, rh);
-                widgets::interactive_row_card(ui, uis, r, exp, FIBER_BLUE, SURFACE2, Action::DiagExpand(idx), None, |ui, ir| {
-                    let lbl = format!("{}ms", entry.duration_ms);
-                    let bw = text_width(&lbl, 10.0) + 16.0;
-                    ui.ellipsized(&format!("{} • {}", entry.tool, entry.target), ir.x, ir.y + 3.0, ir.w - bw - 8.0, 12.0, INK_PRIMARY);
-                    widgets::jidu_status_badge(ui, ir.right() - bw, ir.y, &lbl, if entry.ok { ROOT_GREEN } else { SYSTEM_RED }, false, ctx.time);
-                    if exp {
-                        let mut ly = ir.y + 30.0;
-                        for l in &out_lines {
-                            ui.text(l, ir.x, ly, 10.0, INK_MUTED);
-                            ly += 14.0;
+                    for (idx, entry) in st.diag_history.iter().enumerate() {
+                        if idx > 0 {
+                            cy += gap;
                         }
+                        let exp = uis.expanded_diag_idx == Some(idx);
+                        let out_lines = if exp {
+                            wrap_text(&entry.output, 10.0, cw - 24.0).into_iter().take(6).collect::<Vec<_>>()
+                        } else {
+                            Vec::new()
+                        };
+                        let rh = 46.0 + if exp { out_lines.len() as f32 * 14.0 + 8.0 } else { 0.0 };
+                        let r = Rect::new(cx, cy, cw, rh);
+                        widgets::interactive_row_card(ui, uis, r, exp, FIBER_BLUE, SURFACE2, Action::DiagExpand(idx), None, |ui, ir| {
+                            let lbl = format!("{}ms", entry.duration_ms);
+                            let bw = text_width(&lbl, 10.0) + 16.0;
+                            ui.ellipsized(&format!("{} • {}", entry.tool, entry.target), ir.x, ir.y + 3.0, ir.w - bw - 8.0, 12.0, INK_PRIMARY);
+                            widgets::jidu_status_badge(ui, ir.right() - bw, ir.y, &lbl, if entry.ok { ROOT_GREEN } else { SYSTEM_RED }, false, ctx.time);
+                            if exp {
+                                let mut ly = ir.y + 30.0;
+                                for l in &out_lines {
+                                    ui.text(l, ir.x, ly, 10.0, INK_MUTED);
+                                    ly += 14.0;
+                                }
+                            }
+                        });
+                        cy += rh;
                     }
                 });
-                cy += rh;
-            }
+            });
         });
     }
     next_y

@@ -67,7 +67,7 @@ pub fn error_banner(ui: &mut Ui, uis: &UiState, r: Rect, message: &str, action_l
     let rr = Rect::new(r.x, r.y, r.w, h);
     ui.rect(rr, 12.0, with_alpha(SYSTEM_RED, 0.14));
     ui.stroke(rr, 12.0, with_alpha(SYSTEM_RED, 0.40), 0.8);
-    icons::draw(ui, Icon::Warning, r.x + 12.0, r.y + (h - 18.0) * 0.5, 18.0, SYSTEM_RED);
+    icons::draw(ui, Icon::ErrorOutline, r.x + 12.0, r.y + (h - 18.0) * 0.5, 18.0, SYSTEM_RED);
     let mut ty = r.y + (h - lines.len() as f32 * 16.0) * 0.5;
     for l in &lines {
         ui.ellipsized(l, r.x + 40.0, ty, text_w.max(60.0), 12.0, 0xFFFCA5A5);

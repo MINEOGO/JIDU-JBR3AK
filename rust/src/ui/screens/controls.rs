@@ -114,7 +114,7 @@ fn led_card(ui: &mut Ui, st: &AppState, uis: &UiState, ctx: &mut FrameCtx, x: f3
             uis,
             Rect::new(cx, cy, cw, 36.0),
             if st.led_busy { "Applying…" } else { "Apply Brightness" },
-            Some(Icon::Key),
+            Some(Icon::Lightbulb),
             FIBER_BLUE,
             true,
             st.led_busy,
@@ -164,9 +164,9 @@ fn led_card(ui: &mut Ui, st: &AppState, uis: &UiState, ctx: &mut FrameCtx, x: f3
 
 fn svc_icon(a: ActionIcon) -> Icon {
     match a {
-        ActionIcon::Restart => Icon::Refresh,
-        ActionIcon::Dns => Icon::Globe,
-        ActionIcon::Archive => Icon::Save,
+        ActionIcon::Restart => Icon::RestartAlt,
+        ActionIcon::Dns => Icon::Dns,
+        ActionIcon::Archive => Icon::Archive,
         ActionIcon::Terminal => Icon::Terminal,
         ActionIcon::Memory => Icon::Cpu,
         ActionIcon::Power => Icon::Power,
@@ -183,9 +183,10 @@ fn service_card(ui: &mut Ui, st: &AppState, uis: &UiState, x: f32, y: f32, w: f3
     let rows = (tiles + 1) / 2;
     let tile_h = 48.0;
     let grid_h = rows as f32 * tile_h + (rows - 1) as f32 * 8.0;
+    let sh_t = uis.anim_svc_hist.clamp(0.0, 1.0);
     let hist_items = st.svc_history.len().min(6);
-    let hist_h = if uis.show_svc_history && hist_items > 0 {
-        gap + hist_items as f32 * 22.0
+    let hist_h = if hist_items > 0 {
+        (gap + hist_items as f32 * 22.0) * sh_t
     } else {
         0.0
     };
@@ -249,13 +250,18 @@ fn service_card(ui: &mut Ui, st: &AppState, uis: &UiState, x: f32, y: f32, w: f3
         }
         cy += grid_h;
 
-        if uis.show_svc_history && hist_items > 0 {
-            cy += gap;
-            for rec in st.svc_history.iter().take(6) {
-                ui.ellipsized(&format!("{} • {}", rec.time, rec.name), cx, cy, cw - 92.0, 11.0, INK_PRIMARY);
-                ui.ellipsized_r(&rec.status, cx + cw, cy, 86.0, 11.0, if rec.ok { ROOT_GREEN } else { SYSTEM_RED });
-                cy += 22.0;
-            }
+        if sh_t > 0.01 && hist_items > 0 {
+            ui.with_clip(Rect::new(cx, cy, cw, hist_h), |ui| {
+                ui.with_alpha(sh_t, |ui| {
+                    let mut hy = cy + gap;
+                    for rec in st.svc_history.iter().take(6) {
+                        ui.ellipsized(&format!("{} • {}", rec.time, rec.name), cx, hy, cw - 92.0, 11.0, INK_PRIMARY);
+                        ui.ellipsized_r(&rec.status, cx + cw, hy, 86.0, 11.0, if rec.ok { ROOT_GREEN } else { SYSTEM_RED });
+                        hy += 22.0;
+                    }
+                });
+            });
+            cy += hist_h;
         }
         cy += gap;
 
