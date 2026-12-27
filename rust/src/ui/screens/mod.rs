@@ -30,6 +30,7 @@ pub fn jidu_section_card<F: FnOnce(&mut Ui, f32)>(
     ui.with_xform(cx, cy, scale, alpha, |ui| {
         ui.rect(r, 18.0, SURFACE1);
         ui.stroke(r, 18.0, BORDER_HAIR, 0.8);
+        ui.rect(Rect::new(r.x + 18.0, r.y + 0.5, (r.w - 36.0).max(0.0), 0.8), 0.4, 0x16FFFFFF);
         f(ui, r.y);
     });
     y + h
@@ -55,7 +56,12 @@ pub fn segmented<F: Fn(usize) -> Action>(
     for (i, opt) in options.iter().enumerate() {
         let sr = Rect::new(inner.x + seg_w * i as f32, inner.y, seg_w, inner.h);
         let col = if i == selected { INK_PRIMARY } else { INK_MUTED };
-        ui.text_c(&ellipsize(opt, 12.0, seg_w - 8.0), sr.x + sr.w * 0.5, sr.y + (sr.h - 12.0 * 1.28) * 0.5, 12.0, col);
+        let lbl = ellipsize(opt, 12.0, seg_w - 8.0);
+        if i == selected {
+            ui.text_c_sb(&lbl, sr.x + sr.w * 0.5, sr.y + (sr.h - 12.0 * 1.28) * 0.5, 12.0, col);
+        } else {
+            ui.text_c(&lbl, sr.x + sr.w * 0.5, sr.y + (sr.h - 12.0 * 1.28) * 0.5, 12.0, col);
+        }
         ui.hit(action(i), sr);
     }
 }

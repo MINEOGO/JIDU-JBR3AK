@@ -410,7 +410,12 @@ pub fn jidu_field(
     let focused = uis.focus == Some(id);
     let revealed = is_password && uis.reveal_fields.contains(&id);
     ui.rect(r, 11.0, SURFACE2);
-    ui.stroke(r, 11.0, if focused { FIBER_BLUE } else { BORDER_HAIR }, 1.0);
+    if focused {
+        ui.stroke(r.inset(-1.0, -1.0), 12.0, with_alpha(FIBER_BLUE, 0.22), 1.4);
+        ui.stroke(r, 11.0, FIBER_BLUE, 1.2);
+    } else {
+        ui.stroke(r, 11.0, BORDER_HAIR, 0.9);
+    }
     let mut left_pad = 12.0;
     if leading_search {
         icons::draw(ui, Icon::Search, r.x + 11.0, r.y + (r.h - 16.0) * 0.5, 16.0, INK_DIM);
@@ -469,7 +474,12 @@ pub fn field(
     blink: bool,
 ) {
     ui.rect(r, 11.0, SURFACE2);
-    ui.stroke(r, 11.0, if focused { FIBER_BLUE } else { BORDER_HAIR }, 1.0);
+    if focused {
+        ui.stroke(r.inset(-1.0, -1.0), 12.0, with_alpha(FIBER_BLUE, 0.22), 1.4);
+        ui.stroke(r, 11.0, FIBER_BLUE, 1.2);
+    } else {
+        ui.stroke(r, 11.0, BORDER_HAIR, 0.9);
+    }
     let size = 14.0;
     let pad = 12.0;
     let ty = r.y + (r.h - size * 1.28) * 0.5;
@@ -613,10 +623,10 @@ pub fn live_area_chart(
             0.0
         }
     };
-    let mut pts = Vec::with_capacity(count);
-    for i in 0..count {
+    let mut pts = [(0.0f32, 0.0f32); 18];
+    for (i, pt) in pts.iter_mut().enumerate() {
         let v = sample(i);
-        pts.push((r.x + i as f32 * step_x, r.y + pad + usable_h * (1.0 - v)));
+        *pt = (r.x + i as f32 * step_x, r.y + pad + usable_h * (1.0 - v));
     }
     let base_y = r.y + r.h;
     if values.is_empty() || pts.windows(2).all(|w| (w[0].1 - w[1].1).abs() < 0.05) {
@@ -627,9 +637,9 @@ pub fn live_area_chart(
         }
         ui.rect(Rect::new(r.x, fy - 1.0, r.w, 2.0), 1.0, accent);
     } else {
-        let sub = 3usize;
+        let sub = 2usize;
         let mut prev = pts[0];
-        let strip_w = (step_x / sub as f32) + 0.6;
+        let strip_w = (step_x / sub as f32) + 0.7;
         for i in 1..count {
             let p0 = pts[i - 1];
             let p1 = pts[i];

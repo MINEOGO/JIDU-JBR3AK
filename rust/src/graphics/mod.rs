@@ -314,15 +314,17 @@ pub struct Renderer {
     blur_w: u32,
     blur_h: u32,
     scene_view: TextureView,
-    fg_view: TextureView,
     blur_a_view: TextureView,
     blur_b_view: TextureView,
     shape_pipeline: RenderPipeline,
+    fg_shape_pipeline: RenderPipeline,
     copy_pipeline: RenderPipeline,
     blit_pipeline: RenderPipeline,
     shape_globals_buf: Buffer,
+    fg_globals_buf: Buffer,
     pglobals_buf: Buffer,
     shape_globals_bg: BindGroup,
+    fg_globals_bg: BindGroup,
     shape_layout: BindGroupLayout,
     tex_layout: BindGroupLayout,
     pass_layout: BindGroupLayout,
@@ -331,7 +333,7 @@ pub struct Renderer {
     atlas_sampler: wgpu::Sampler,
     atlas_bg: BindGroup,
     pass_sampler: wgpu::Sampler,
-    pass_src_bg: [BindGroup; 4],
+    pass_src_bg: [BindGroup; 3],
     pass_slots: Vec<PassSlot>,
     inst_buf: Buffer,
     inst_cap: u64,
@@ -343,9 +345,8 @@ pub struct Renderer {
 }
 
 const SRC_SCENE: usize = 0;
-const SRC_FG: usize = 1;
-const SRC_BLUR_A: usize = 2;
-const SRC_BLUR_B: usize = 3;
+const SRC_BLUR_A: usize = 1;
+const SRC_BLUR_B: usize = 2;
 
 impl Renderer {
     pub async fn new(window: Arc<winit::window::Window>) -> Result<Self, String> {
@@ -539,12 +540,19 @@ impl Renderer {
             })
         };
         let shape_pipeline = make_shape_pipeline(OFF_FORMAT, "shape_pipeline");
-        let copy_pipeline = make_quad_pipeline(OFF_FORMAT, true, "copy_pipeline");
-        let blit_pipeline = make_quad_pipeline(format, false, "blit_pipeline");
+        let fg_shape_pipeline = make_shape_pipeline(format, "fg_shape_pipeline");
+        let copy_pipeline = make_quad_pipeline(OFF_FORMAT, false, "copy_pipeline");
+        let blit_pipeline = make_quad_pipeline(format, true, "blit_pipeline");
 
         let shape_globals_buf = device.create_buffer(&BufferDescriptor {
             label: Some("shape_globals"),
-            size: 16,
+            size: 32,
+            usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let fg_globals_buf = device.create_buffer(&BufferDescriptor {
+            label: Some("fg_globals"),
+            size: 32,
             usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -560,6 +568,14 @@ impl Renderer {
             entries: &[BindGroupEntry {
                 binding: 0,
                 resource: shape_globals_buf.as_entire_binding(),
+            }],
+        });
+        let fg_globals_bg = device.create_bind_group(&BindGroupDescriptor {
+            label: Some("fg_globals_bg"),
+            layout: &shape_layout,
+            entries: &[BindGroupEntry {
+                binding: 0,
+                resource: fg_globals_buf.as_entire_binding(),
             }],
         });
 
@@ -636,7 +652,6 @@ impl Renderer {
         let blur_h = (target_h / 4).max(1);
         let off_usage = TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING;
         let scene = make_tex(&device, target_w, target_h, OFF_FORMAT, off_usage, "scene");
-        let fg = make_tex(&device, target_w, target_h, OFF_FORMAT, off_usage, "fg");
         let blur_a = make_tex(&device, blur_w, blur_h, OFF_FORMAT, off_usage, "blur_a");
         let blur_b = make_tex(&device, blur_w, blur_h, OFF_FORMAT, off_usage, "blur_b");
         let tex_bg = |layout: &BindGroupLayout, view: &TextureView, label: &str| {
@@ -657,7 +672,6 @@ impl Renderer {
         };
         let pass_src_bg = [
             tex_bg(&tex_layout, &scene.1, "src_scene"),
-            tex_bg(&tex_layout, &fg.1, "src_fg"),
             tex_bg(&tex_layout, &blur_a.1, "src_blur_a"),
             tex_bg(&tex_layout, &blur_b.1, "src_blur_b"),
         ];
@@ -681,15 +695,17 @@ impl Renderer {
             blur_w,
             blur_h,
             scene_view: scene.1,
-            fg_view: fg.1,
             blur_a_view: blur_a.1,
             blur_b_view: blur_b.1,
             shape_pipeline,
+            fg_shape_pipeline,
             copy_pipeline,
             blit_pipeline,
             shape_globals_buf,
+            fg_globals_buf,
             pglobals_buf,
             shape_globals_bg,
+            fg_globals_bg,
             shape_layout,
             tex_layout,
             pass_layout,
@@ -733,16 +749,14 @@ impl Renderer {
         self.surface.configure(&self.device, &self.config);
         let usage = TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING;
         let scene = make_tex(&self.device, w, h, OFF_FORMAT, usage, "scene");
-        let fg = make_tex(&self.device, w, h, OFF_FORMAT, usage, "fg");
         self.blur_w = (w / 4).max(1);
         self.blur_h = (h / 4).max(1);
         let blur_a = make_tex(&self.device, self.blur_w, self.blur_h, OFF_FORMAT, usage, "blur_a");
         let blur_b = make_tex(&self.device, self.blur_w, self.blur_h, OFF_FORMAT, usage, "blur_b");
         self.scene_view = scene.1;
-        self.fg_view = fg.1;
         self.blur_a_view = blur_a.1;
         self.blur_b_view = blur_b.1;
-        let views = [&self.scene_view, &self.fg_view, &self.blur_a_view, &self.blur_b_view];
+        let views = [&self.scene_view, &self.blur_a_view, &self.blur_b_view];
         for (i, v) in views.iter().enumerate() {
             self.pass_src_bg[i] = self.device.create_bind_group(&BindGroupDescriptor {
                 label: Some("src_bg"),
@@ -801,7 +815,7 @@ impl Renderer {
         }
     }
 
-    pub fn render(&mut self, ui: &Ui, scale: f32, motion_px: f32) -> Result<(), String> {
+    pub fn render(&mut self, ui: &Ui, scale: f32, motion_x_px: f32, motion_y_px: f32) -> Result<(), String> {
         let t0 = Instant::now();
         let scale = if scale.is_finite() && scale > 0.01 { scale } else { 1.0 };
         let sw = self.target_w as f32 / scale;
@@ -830,14 +844,15 @@ impl Renderer {
         }
         let bg_count = self.inst_cache.len() as u32;
         let mut seg_start = bg_count;
+        let out_flag = if self.surface_is_srgb { 0.0 } else { 1.0 };
 
         let copy_fg = PassData {
             dst: [0.0, 0.0, sw, sh],
             uv: [0.0, 0.0, 1.0, 1.0],
             clamp_uv: [0.0, 0.0, 1.0, 1.0],
-            params: [4.0, motion_px.max(0.0), 0.0, 0.0],
+            params: [4.0, motion_x_px, motion_y_px, 0.0],
             tint: [0.0; 4],
-            misc: [0.0; 4],
+            misc: [out_flag, 0.0, 0.0, 0.0],
         };
         self.pass_cache.push(copy_fg);
 
@@ -895,7 +910,7 @@ impl Renderer {
                         clamp_uv: [0.0, 0.0, 1.0, 1.0],
                         params: [3.0, 0.0, 0.0, *corner],
                         tint: unpack_f_lin(*tint),
-                        misc: [0.0, if *fade_bottom { 1.0 } else { 0.0 }, 0.0, 0.0],
+                        misc: [out_flag, if *fade_bottom { 1.0 } else { 0.0 }, 0.0, 0.0],
                     });
                     self.fg_ops_cache.push(FgOp::Blur { slot });
                     seg_start = cur;
@@ -912,25 +927,24 @@ impl Renderer {
             });
         }
 
-        let blit_slot = self.pass_cache.len();
-        self.pass_cache.push(PassData {
-            dst: [0.0, 0.0, sw, sh],
-            uv: [0.0, 0.0, 1.0, 1.0],
-            clamp_uv: [0.0, 0.0, 1.0, 1.0],
-            params: [0.0, 0.0, 0.0, 0.0],
-            tint: [0.0; 4],
-            misc: [if self.surface_is_srgb { 0.0 } else { 1.0 }, 0.0, 0.0, 0.0],
-        });
-
-        let g_bytes = [
+        let p_bytes = [
             sw.to_ne_bytes(),
             sh.to_ne_bytes(),
             (self.target_w as f32).to_ne_bytes(),
             (self.target_h as f32).to_ne_bytes(),
         ]
         .concat();
-        self.queue.write_buffer(&self.shape_globals_buf, 0, &g_bytes);
-        self.queue.write_buffer(&self.pglobals_buf, 0, &g_bytes);
+        let sg_bytes: Vec<u8> = [sw, sh, self.target_w as f32, self.target_h as f32, 0.0, 0.0, 0.0, 0.0]
+            .iter()
+            .flat_map(|f| f.to_ne_bytes())
+            .collect();
+        let fg_bytes: Vec<u8> = [sw, sh, self.target_w as f32, self.target_h as f32, out_flag, 0.0, 0.0, 0.0]
+            .iter()
+            .flat_map(|f| f.to_ne_bytes())
+            .collect();
+        self.queue.write_buffer(&self.shape_globals_buf, 0, &sg_bytes);
+        self.queue.write_buffer(&self.fg_globals_buf, 0, &fg_bytes);
+        self.queue.write_buffer(&self.pglobals_buf, 0, &p_bytes);
 
         let need_slots = self.pass_cache.len();
         self.ensure_slots(need_slots);
@@ -999,9 +1013,9 @@ impl Renderer {
         }
         {
             let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
-                label: Some("fg_pass"),
+                label: Some("final_pass"),
                 color_attachments: &[Some(RenderPassColorAttachment {
-                    view: &self.fg_view,
+                    view: &frame_view,
                     resolve_target: None,
                     ops: Operations {
                         load: LoadOp::Clear(wgpu::Color::BLACK),
@@ -1012,7 +1026,7 @@ impl Renderer {
                 timestamp_writes: None,
                 occlusion_query_set: None,
             });
-            pass.set_pipeline(&self.copy_pipeline);
+            pass.set_pipeline(&self.blit_pipeline);
             pass.set_bind_group(0, &self.pass_slots[0].bg, &[]);
             pass.set_bind_group(1, &self.pass_src_bg[SRC_SCENE], &[]);
             pass.draw(0..3, 0..1);
@@ -1023,8 +1037,8 @@ impl Renderer {
                         if n == 0 {
                             continue;
                         }
-                        pass.set_pipeline(&self.shape_pipeline);
-                        pass.set_bind_group(0, &self.shape_globals_bg, &[]);
+                        pass.set_pipeline(&self.fg_shape_pipeline);
+                        pass.set_bind_group(0, &self.fg_globals_bg, &[]);
                         pass.set_bind_group(1, &self.atlas_bg, &[]);
                         let s = *start as u64 * INST_SIZE as u64;
                         let e = *end as u64 * INST_SIZE as u64;
@@ -1032,7 +1046,7 @@ impl Renderer {
                         pass.draw(0..6, 0..n);
                     }
                     FgOp::Blur { slot } => {
-                        pass.set_pipeline(&self.copy_pipeline);
+                        pass.set_pipeline(&self.blit_pipeline);
                         pass.set_bind_group(0, &self.pass_slots[*slot].bg, &[]);
                         pass.set_bind_group(1, &self.pass_src_bg[SRC_BLUR_A], &[]);
                         pass.draw(0..3, 0..1);
@@ -1040,13 +1054,6 @@ impl Renderer {
                 }
             }
         }
-        run_quad(
-            &mut encoder,
-            &self.blit_pipeline,
-            &frame_view,
-            &self.pass_slots[blit_slot].bg,
-            &self.pass_src_bg[SRC_FG],
-        );
         self.queue.submit(std::iter::once(encoder.finish()));
         frame.present();
         self.stats.frames += 1;
@@ -1367,6 +1374,7 @@ const INST_WGSL: &str = r#"
 struct Globals {
     screen: vec2<f32>,
     pixel: vec2<f32>,
+    flags: vec4<f32>,
 }
 
 @group(0) @binding(0) var<uniform> g: Globals;
@@ -1460,6 +1468,15 @@ fn hsv2rgb(h: f32, s: f32, val: f32) -> vec3<f32> {
     return rgb + vec3<f32>(val - cc);
 }
 
+fn out_col(c: vec4<f32>) -> vec4<f32> {
+    if (g.flags.x < 0.5) {
+        return c;
+    }
+    let lo = c.rgb * 12.92;
+    let hi = 1.055 * pow(max(c.rgb, vec3<f32>(0.0)), vec3<f32>(1.0 / 2.4)) - 0.055;
+    return vec4<f32>(select(hi, lo, c.rgb <= vec3<f32>(0.0031308)), c.a);
+}
+
 @fragment
 fn fs_main(v: VOut) -> @location(0) vec4<f32> {
     let ppu = g.pixel.x / g.screen.x;
@@ -1481,7 +1498,7 @@ fn fs_main(v: VOut) -> @location(0) vec4<f32> {
         let uv = mix(v.extra.xy, v.extra.zw, clamp(f, vec2<f32>(0.0), vec2<f32>(1.0)));
         let cov = textureSample(atlas_tex, atlas_samp, uv).r;
         let c = col(v.colors.x);
-        return vec4<f32>(c.rgb, c.a * cov);
+        return out_col(vec4<f32>(c.rgb, c.a * cov));
     }
     if (kind == 2) {
         let rad = v.rect.z * 0.5;
@@ -1493,7 +1510,7 @@ fn fs_main(v: VOut) -> @location(0) vec4<f32> {
         }
         let hue = degrees(atan2(rel.y, rel.x));
         let sat = clamp(length(rel) / max(rad - 1.0, 1.0), 0.0, 1.0);
-        return vec4<f32>(to_lin(hsv2rgb(hue, sat, 1.0)), cov);
+        return out_col(vec4<f32>(to_lin(hsv2rgb(hue, sat, 1.0)), cov));
     }
     let cc = cos(v.params.y);
     let ss = sin(v.params.y);
@@ -1521,9 +1538,9 @@ fn fs_main(v: VOut) -> @location(0) vec4<f32> {
         if (tot <= 0.0001) {
             discard;
         }
-        return vec4<f32>((fill.rgb * wf + sc.rgb * ws) / tot, tot);
+        return out_col(vec4<f32>((fill.rgb * wf + sc.rgb * ws) / tot, tot));
     }
-    return vec4<f32>(fill.rgb, fill.a * outer);
+    return out_col(vec4<f32>(fill.rgb, fill.a * outer));
 }
 "#;
 
@@ -1580,21 +1597,23 @@ fn srgb_out(c: vec3<f32>) -> vec3<f32> {
 fn fs_pass(v: POut) -> @location(0) vec4<f32> {
     let mode = i32(pu.params.x + 0.5);
     if (mode == 4) {
-        let motion = pu.params.y;
-        if (motion < 0.8) {
-            return vec4<f32>(textureSample(src_tex, src_samp, v.uvout).rgb, 1.0);
+        let mx = pu.params.y;
+        let my = pu.params.z;
+        let mag = sqrt(mx * mx + my * my);
+        if (mag < 0.6) {
+            return vec4<f32>(srgb_out(textureSample(src_tex, src_samp, v.uvout).rgb), 1.0);
         }
-        let stp = motion / pg.screen.x / 6.0;
+        let stp = vec2<f32>(mx / pg.screen.x, my / pg.screen.y) / 4.0;
         var acc = vec3<f32>(0.0);
         var wsum = 0.0;
-        for (var i = -6; i <= 6; i = i + 1) {
+        for (var i = -4; i <= 4; i = i + 1) {
             let fi = f32(i);
-            let wt = exp(-0.5 * (fi / 2.8) * (fi / 2.8));
-            let ux = clamp(v.uvout.x + fi * stp, 0.0, 1.0);
-            acc = acc + textureSample(src_tex, src_samp, vec2<f32>(ux, v.uvout.y)).rgb * wt;
+            let wt = exp(-0.5 * (fi / 2.1) * (fi / 2.1));
+            let u = clamp(v.uvout + stp * fi, vec2<f32>(0.0), vec2<f32>(1.0));
+            acc = acc + textureSample(src_tex, src_samp, u).rgb * wt;
             wsum = wsum + wt;
         }
-        return vec4<f32>(acc / wsum, 1.0);
+        return vec4<f32>(srgb_out(acc / wsum), 1.0);
     }
     let w = v.pos.xy * pg.screen / pg.pixel;
     if (mode == 3) {
@@ -1615,8 +1634,8 @@ fn fs_pass(v: POut) -> @location(0) vec4<f32> {
         let uv = mix(pu.uv.xy, pu.uv.zw, clamp(f, vec2<f32>(0.0), vec2<f32>(1.0)));
         let c = textureSample(src_tex, src_samp, uv);
         let rgb = mix(c.rgb, pu.tint.rgb, pu.tint.a);
-        let fade = select(1.0, 1.0 - smoothstep(0.08, 1.0, clamp(f.y, 0.0, 1.0)), pu.misc.y > 0.5);
-        return vec4<f32>(rgb, cov * fade);
+        let fade = select(1.0, pow(1.0 - smoothstep(0.0, 1.0, clamp(f.y, 0.0, 1.0)), 1.35), pu.misc.y > 0.5);
+        return vec4<f32>(srgb_out(rgb), cov * fade);
     }
     if (mode == 1 || mode == 2) {
         let stp = pu.params.yz;

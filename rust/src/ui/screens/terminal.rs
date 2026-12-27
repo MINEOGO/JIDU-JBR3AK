@@ -113,7 +113,7 @@ pub fn draw(ui: &mut Ui, st: &AppState, uis: &UiState, ctx: &mut FrameCtx) {
                     let hr = Rect::new(x, top_y, w, 66.0);
                     ui.rect(hr, 12.0, SURFACE1);
                     ui.stroke(hr, 12.0, BORDER_HAIR, 0.8);
-                    ui.text("Recent Commands", hr.x + 10.0, hr.y + 7.0, 11.0, INK_MUTED);
+                    ui.text_sb("Recent Commands", hr.x + 10.0, hr.y + 7.0, 11.0, INK_MUTED);
                     ui.with_clip(Rect::new(hr.x + 8.0, hr.y + 23.0, hr.w - 16.0, 38.0), |ui| {
                         let mut hx = hr.x + 8.0;
                         for (i, cmd) in st.term_history.iter().enumerate() {
@@ -306,8 +306,8 @@ fn draw_console(ui: &mut Ui, st: &AppState, uis: &UiState, ctx: &mut FrameCtx, c
     let box_r = body.inset(12.0, 10.0);
     let lh = fs + 5.0;
     let query = st.term_search_query.trim().to_lowercase();
-    let lines: Vec<&str> = st.term_out.split('\n').collect();
-    let total = lines.len() as f32 * lh + 18.0;
+    let line_count = st.term_out.bytes().filter(|&b| b == b'\n').count() + 1;
+    let total = line_count as f32 * lh + 18.0;
     let max_scroll = (total - box_r.h).max(0.0);
     ctx.record_scroll(ScrollId::Terminal, total, box_r.h);
     let scroll_from_bottom = uis.term_scroll.clamp(0.0, max_scroll);
@@ -315,7 +315,7 @@ fn draw_console(ui: &mut Ui, st: &AppState, uis: &UiState, ctx: &mut FrameCtx, c
 
     ui.with_clip(box_r, |ui| {
         let mut y = box_r.y - offset;
-        for line in &lines {
+        for line in st.term_out.split('\n') {
             if y + lh >= box_r.y - 2.0 && y <= box_r.bottom() + 2.0 {
                 draw_term_line(ui, line, box_r.x, y, fs, accent_text, box_r.w, &query);
             }
@@ -358,20 +358,20 @@ fn draw_term_line(ui: &mut Ui, line: &str, x: f32, y: f32, fs: f32, base: u32, m
     } else {
         base
     };
-    let shown = ellipsize(line, fs, max_w);
+    let shown = ellipsize_styled(line, fs, max_w, true);
     if !q.is_empty() {
         let sl = shown.to_lowercase();
         if let Some(pos) = sl.find(q) {
             let before = &shown[..pos];
             let hit = &shown[pos..pos + q.len().min(shown.len() - pos)];
             let after = &shown[pos + hit.len()..];
-            let bw = ui.text(before, x, y, fs, color);
-            let hw = text_width(hit, fs);
+            let bw = ui.text_mono(before, x, y, fs, color);
+            let hw = text_width_styled(hit, fs, true);
             ui.rect(Rect::new(x + bw, y, hw, fs * 1.25), 2.0, WARM_AMBER);
-            ui.text(hit, x + bw, y, fs, 0xFF000000);
-            ui.text(after, x + bw + hw, y, fs, color);
+            ui.text_mono(hit, x + bw, y, fs, 0xFF000000);
+            ui.text_mono(after, x + bw + hw, y, fs, color);
             return;
         }
     }
-    ui.text(&shown, x, y, fs, color);
+    ui.text_mono(&shown, x, y, fs, color);
 }

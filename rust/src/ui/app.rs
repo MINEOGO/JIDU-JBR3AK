@@ -3,7 +3,7 @@ use super::draw::*;
 use super::icons::{self, Icon};
 use super::overlays;
 use super::screens;
-use super::state::{FrameCtx, ScrollId, UiState};
+use super::state::{spring_step, FrameCtx, ScrollId, UiState};
 use crate::app::controller::Action as CoreAction;
 use crate::app::state::AppState;
 use crate::app::Controller;
@@ -202,10 +202,7 @@ impl App {
         let overlay = overlays::active(&self.state);
         let dock_should_show = !self.state.term_expanded && !self.uis.ime_visible && self.uis.focus.is_none() && !overlay;
         let dock_target = if dock_should_show { 1.0 } else { 0.0 };
-        self.uis.dock_vis += (dock_target - self.uis.dock_vis) * k_spring;
-        if (self.uis.dock_vis - dock_target).abs() < 0.002 {
-            self.uis.dock_vis = dock_target;
-        }
+        spring_step(&mut self.uis.dock_vis, &mut self.uis.dock_vis_vel, dock_target, 440.0, 0.85, dt);
 
         if let Some(b) = self.state.banner_active().cloned() {
             let is_new = self.uis.last_banner_text != b.text;
@@ -226,14 +223,18 @@ impl App {
         }
 
         let net_t = self.state.net_section as usize as f32;
-        self.uis.seg_net_pos += (net_t - self.uis.seg_net_pos) * k_fast;
+        spring_step(&mut self.uis.seg_net_pos, &mut self.uis.seg_net_vel, net_t, 520.0, 0.82, dt);
         let rng_t = self.state.telemetry_range_idx as f32;
-        self.uis.seg_range_pos += (rng_t - self.uis.seg_range_pos) * k_fast;
+        spring_step(&mut self.uis.seg_range_pos, &mut self.uis.seg_range_vel, rng_t, 520.0, 0.82, dt);
 
         let boot_t = if self.state.boot_ssh { 1.0 } else { 0.0 };
         self.uis.boot_sw_t += (boot_t - self.uis.boot_sw_t) * k_fast;
         let led_t = if self.state.led_enabled { 1.0 } else { 0.0 };
         self.uis.led_sw_t += (led_t - self.uis.led_sw_t) * k_fast;
+        for (i, &c) in super::screens::controls::PRESETS.iter().enumerate() {
+            let sel = self.state.led_enabled && self.state.led_base_color == c;
+            step_bool(&mut self.uis.anim_led_preset_t[i], sel, k_fast);
+        }
 
         let nearest = self.uis.page_pos.round().clamp(0.0, 4.0) as usize;
         for i in 0..5 {
@@ -255,10 +256,20 @@ impl App {
         step_bool(&mut self.uis.anim_term_hist, self.uis.term_show_history, k_spring);
         step_bool(&mut self.uis.anim_term_style, self.uis.term_show_style, k_spring);
 
-        if !matches!(self.ptr.mode, DragMode::Vertical(_)) && self.uis.pull_offset > 0.0 {
-            self.uis.pull_offset += (0.0 - self.uis.pull_offset) * k_spring;
-            if self.uis.pull_offset < 0.4 {
-                self.uis.pull_offset = 0.0;
+        if !matches!(self.ptr.mode, DragMode::Vertical(_)) {
+            if self.uis.pull_offset > 0.0 || self.uis.pull_vel.abs() > 0.001 {
+                spring_step(&mut self.uis.pull_offset, &mut self.uis.pull_vel, 0.0, 440.0, 0.84, dt);
+                if self.uis.pull_offset < 0.35 && self.uis.pull_vel.abs() < 1.0 {
+                    self.uis.pull_offset = 0.0;
+                    self.uis.pull_vel = 0.0;
+                }
+            }
+            if self.uis.overscroll_bottom > 0.0 || self.uis.overscroll_bottom_vel.abs() > 0.001 {
+                spring_step(&mut self.uis.overscroll_bottom, &mut self.uis.overscroll_bottom_vel, 0.0, 460.0, 0.84, dt);
+                if self.uis.overscroll_bottom < 0.35 && self.uis.overscroll_bottom_vel.abs() < 1.0 {
+                    self.uis.overscroll_bottom = 0.0;
+                    self.uis.overscroll_bottom_vel = 0.0;
+                }
             }
         }
 
@@ -282,13 +293,25 @@ impl App {
         let ov_target = if overlay { 1.0 } else { 0.0 };
         self.uis.overlay_t += (ov_target - self.uis.overlay_t) * k_fast;
         if self.ptr.mode != DragMode::SheetDrag {
-            self.uis.sheet_snap_y += (self.uis.sheet_drag_y - self.uis.sheet_snap_y) * k_spring;
+            spring_step(&mut self.uis.sheet_snap_y, &mut self.uis.sheet_snap_vel, self.uis.sheet_drag_y, 440.0, 0.85, dt);
             if !overlay {
                 self.uis.sheet_drag_y = 0.0;
                 self.uis.sheet_snap_y = 0.0;
+                self.uis.sheet_snap_vel = 0.0;
             }
         } else {
             self.uis.sheet_snap_y = self.uis.sheet_drag_y;
+            self.uis.sheet_snap_vel = 0.0;
+        }
+
+        let sb_target = if self.scroll_vel.abs() > 750.0 {
+            ((self.scroll_vel.abs() - 750.0) / 2200.0).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        self.uis.scroll_blur_norm += (sb_target - self.uis.scroll_blur_norm) * (1.0 - (-dt * 16.0).exp());
+        if sb_target == 0.0 && self.uis.scroll_blur_norm < 0.02 {
+            self.uis.scroll_blur_norm = 0.0;
         }
 
         let page_delta = (self.uis.page_pos - self.prev_page_pos).abs();
@@ -337,15 +360,29 @@ impl App {
     }
 
     fn advance_scroll_fling(&mut self, dt: f32) {
-        if self.ptr.active || self.scroll_vel.abs() < 12.0 {
+        if let Some((id, tgt)) = self.uis.scroll_target {
+            let cur = self.uis.scroll_off(id);
+            let k = 1.0 - (-dt * 16.0).exp();
+            let next = cur + (tgt - cur) * k;
+            if (tgt - next).abs() < 0.6 {
+                self.uis.scroll.insert(id, tgt);
+                self.uis.scroll_target = None;
+            } else {
+                self.uis.scroll.insert(id, next);
+            }
             self.scroll_vel = 0.0;
             return;
         }
-        let cur = self.uis.scroll_off(self.screen_scroll_id());
-        let max = self.uis.scroll_max_of(self.screen_scroll_id());
+        if self.ptr.active || self.scroll_vel.abs() < 10.0 {
+            self.scroll_vel = 0.0;
+            return;
+        }
+        let id = self.screen_scroll_id();
+        let cur = self.uis.scroll_off(id);
+        let max = self.uis.scroll_max_of(id);
         let next = (cur + self.scroll_vel * dt).clamp(0.0, max);
-        self.uis.scroll.insert(self.screen_scroll_id(), next);
-        self.scroll_vel *= (-dt * 2.85).exp();
+        self.uis.scroll.insert(id, next);
+        self.scroll_vel *= (-dt * 3.1).exp();
         if next <= 0.0 || next >= max {
             self.scroll_vel = 0.0;
         }
@@ -356,12 +393,11 @@ impl App {
             return;
         }
         let target = self.uis.page_target as f32;
-        let diff = target - self.uis.page_pos;
-        if diff.abs() > 0.0015 {
-            let k = 1.0 - (-dt * 15.0).exp();
-            self.uis.page_pos += diff * k;
+        if (target - self.uis.page_pos).abs() > 0.0012 || self.uis.page_spring_vel.abs() > 0.004 {
+            spring_step(&mut self.uis.page_pos, &mut self.uis.page_spring_vel, target, 440.0, 0.86, dt);
         } else {
             self.uis.page_pos = target;
+            self.uis.page_spring_vel = 0.0;
             self.uis.page_velocity = 0.0;
         }
         self.uis.page_pos = self.uis.page_pos.clamp(0.0, 4.0);
@@ -449,7 +485,7 @@ impl App {
         let st = &self.state;
         let page_moving = (self.uis.page_pos - self.uis.page_target as f32).abs() > 0.002 || self.is_dragging_pager();
         let focus = self.uis.focus.is_some();
-        let scroll_fling = self.scroll_vel.abs() >= 12.0;
+        let scroll_fling = self.scroll_vel.abs() >= 10.0 || self.uis.scroll_target.is_some();
         let hdr_anim = self.uis.hdr_t < 0.999;
         let tab_enter = self.uis.tab_enter_t.iter().enumerate().any(|(i, t)| self.uis.tab_visited[i] && *t < 0.599);
         let dock_anim = (self.uis.dock_vis - 0.0).abs() > 0.01 && (self.uis.dock_vis - 1.0).abs() > 0.01;
@@ -463,11 +499,18 @@ impl App {
             || (self.ptr.active && self.uis.press_rect.is_some() && !self.ptr.moved);
         let dock_pulse = self.uis.time >= self.uis.dock_pulse_t && self.uis.time - self.uis.dock_pulse_t < 0.56;
         let shake_anim = (self.uis.time >= self.uis.jailbreak_shake_t && self.uis.time - self.uis.jailbreak_shake_t < 0.44)
-            || (self.uis.time >= self.uis.term_shake_t && self.uis.time - self.uis.term_shake_t < 0.44);
+            || (self.uis.time >= self.uis.term_shake_t && self.uis.time - self.uis.term_shake_t < 0.44)
+            || (self.uis.time >= self.uis.overlay_shake_t && self.uis.time - self.uis.overlay_shake_t < 0.44);
         let live_pulse = self.uis.time < self.uis.live_pulse_until && st.is_app_foreground;
         let nearest = self.uis.page_pos.round().clamp(0.0, 4.0) as usize;
         let dock_slots = (0..5).any(|i| (self.uis.dock_slot_t[i] - if i == nearest { 1.0 } else { 0.0 }).abs() > 0.006);
+        let preset_anim = super::screens::controls::PRESETS.iter().enumerate().any(|(i, &c)| {
+            let sel = st.led_enabled && st.led_base_color == c;
+            (self.uis.anim_led_preset_t[i] - bool_f(sel)).abs() > 0.006
+        });
         let expand_anim = self.uis.pull_offset > 0.4
+            || self.uis.overscroll_bottom > 0.4
+            || self.uis.scroll_blur_norm > 0.01
             || (self.uis.anim_widgets - bool_f(self.uis.widgets_open)).abs() > 0.006
             || (self.uis.anim_conn_details - bool_f(self.uis.conn_details_open)).abs() > 0.006
             || (self.uis.anim_unlock_card - bool_f(self.uis.unlock_card_open)).abs() > 0.006
@@ -494,7 +537,7 @@ impl App {
             || st.led_busy
             || st.active_diag_tool.is_some()
             || st.update_state.is_busy();
-        page_moving || focus || scroll_fling || hdr_anim || tab_enter || dock_anim || banner_anim || seg_anim || ov_anim || press_anim || dock_pulse || dock_slots || expand_anim || shake_anim || live_pulse || active_work
+        page_moving || focus || scroll_fling || hdr_anim || tab_enter || dock_anim || banner_anim || seg_anim || ov_anim || press_anim || dock_pulse || dock_slots || preset_anim || expand_anim || shake_anim || live_pulse || active_work
     }
 
     pub fn has_overlay(&self) -> bool {
@@ -534,6 +577,7 @@ impl App {
         let hit = self.hit_at(x, y);
         let now = Instant::now();
         self.scroll_vel = 0.0;
+        self.uis.scroll_target = None;
         self.ptr = PointerState::new();
         self.ptr.active = true;
         self.ptr.down_x = x;
@@ -655,10 +699,18 @@ impl App {
                 let raw = base - drag_dy;
                 let can_pull = matches!(id, ScrollId::Overview | ScrollId::Network | ScrollId::Files);
                 if can_pull && raw < 0.0 {
-                    self.uis.pull_offset = (-raw * 0.45).clamp(0.0, 108.0);
+                    let over = -raw;
+                    self.uis.pull_offset = 108.0 * (over / (over + 160.0));
+                    self.uis.overscroll_bottom = 0.0;
                     self.uis.scroll.insert(id, 0.0);
+                } else if raw > max {
+                    let over = raw - max;
+                    self.uis.overscroll_bottom = 64.0 * (over / (over + 150.0));
+                    self.uis.pull_offset = 0.0;
+                    self.uis.scroll.insert(id, max);
                 } else {
                     self.uis.pull_offset = 0.0;
+                    self.uis.overscroll_bottom = 0.0;
                     self.uis.scroll.insert(id, raw.clamp(0.0, max));
                 }
             }
@@ -715,6 +767,7 @@ impl App {
                 }
                 let target = target.clamp(0, 4) as usize;
                 self.uis.page_target = target;
+                self.uis.page_spring_vel = (-vel_pages).clamp(-6.5, 6.5);
                 if target != self.uis.screen {
                     self.platform.haptic(HapticKind::Tick);
                 }
@@ -733,7 +786,7 @@ impl App {
                         _ => {}
                     }
                 }
-                self.scroll_vel = if vel_y.abs() >= 140.0 && self.uis.pull_offset < 4.0 {
+                self.scroll_vel = if vel_y.abs() >= 55.0 && self.uis.pull_offset < 4.0 && self.uis.overscroll_bottom < 4.0 {
                     -vel_y
                 } else {
                     0.0
@@ -828,6 +881,7 @@ impl App {
     }
 
     fn insert_text_at_focus(&mut self, text: &str) {
+        self.uis.overlay_error = None;
         match self.uis.focus {
             Some(FieldId::Url) => self.state.url_input.push_str(text),
             Some(FieldId::AdminPass) => self.state.pass_input.push_str(text),
@@ -857,6 +911,7 @@ impl App {
     }
 
     pub fn on_backspace(&mut self) {
+        self.uis.overlay_error = None;
         match self.uis.focus {
             Some(FieldId::Url) => pop_char(&mut self.state.url_input),
             Some(FieldId::AdminPass) => pop_char(&mut self.state.pass_input),
@@ -978,6 +1033,7 @@ impl App {
             _ => {}
         }
         self.uis.dialog = super::state::Dialog::None;
+        self.uis.overlay_error = None;
         self.blur();
     }
 
@@ -995,8 +1051,11 @@ impl App {
                         3 => ScrollId::Files,
                         _ => ScrollId::Controls,
                     };
-                    self.uis.scroll.insert(id, 0.0);
-                    self.uis.term_scroll = 0.0;
+                    if i == 1 {
+                        self.uis.term_scroll = 0.0;
+                    } else if self.uis.scroll_off(id) > 1.0 {
+                        self.uis.scroll_target = Some((id, 0.0));
+                    }
                     self.uis.dock_pulse_t = self.uis.time;
                     self.uis.dock_pulse_idx = i;
                 } else {
@@ -1240,6 +1299,7 @@ impl App {
             Action::OpenBlockIp => {
                 self.uis.block_ip.clear();
                 self.uis.block_port.clear();
+                self.uis.overlay_error = None;
                 self.state.show_block_dialog = true;
                 self.focus_field(Some(FieldId::BlockIp));
             }
@@ -1247,6 +1307,7 @@ impl App {
                 self.uis.fwd_ext.clear();
                 self.uis.fwd_ip.clear();
                 self.uis.fwd_port.clear();
+                self.uis.overlay_error = None;
                 self.state.show_fwd_dialog = true;
                 self.focus_field(Some(FieldId::ForwardExt));
             }
@@ -1254,6 +1315,7 @@ impl App {
                 self.uis.redir_src = "ALL".to_string();
                 self.uis.redir_port = "80".to_string();
                 self.uis.redir_dst.clear();
+                self.uis.overlay_error = None;
                 self.state.show_redir_dialog = true;
                 self.focus_field(Some(FieldId::RedirectSrc));
             }
@@ -1274,10 +1336,13 @@ impl App {
             Action::ConfirmBlockIp => {
                 let ip = self.uis.block_ip.trim().to_string();
                 if ip.is_empty() {
+                    self.uis.overlay_shake_t = self.uis.time;
+                    self.uis.overlay_error = Some("Enter a valid target IP address".to_string());
                     self.focus_field(Some(FieldId::BlockIp));
                     return;
                 }
                 let port = self.uis.block_port.trim().to_string();
+                self.uis.overlay_error = None;
                 self.state.show_block_dialog = false;
                 self.blur();
                 self.controller.dispatch(CoreAction::BlockIp { ip, port }, &mut self.state, self.platform.as_ref());
@@ -1287,8 +1352,11 @@ impl App {
                 let internal_ip = self.uis.fwd_ip.trim().to_string();
                 let internal_port = self.uis.fwd_port.trim().to_string();
                 if ext.is_empty() || internal_ip.is_empty() || internal_port.is_empty() {
+                    self.uis.overlay_shake_t = self.uis.time;
+                    self.uis.overlay_error = Some("External port, internal IP, and internal port are required".to_string());
                     return;
                 }
+                self.uis.overlay_error = None;
                 self.state.show_fwd_dialog = false;
                 self.blur();
                 self.controller.dispatch(
@@ -1300,6 +1368,9 @@ impl App {
             Action::ConfirmRedirect => {
                 let dst = self.uis.redir_dst.trim().to_string();
                 if dst.is_empty() {
+                    self.uis.overlay_shake_t = self.uis.time;
+                    self.uis.overlay_error = Some("Enter a destination URL or IP:port".to_string());
+                    self.focus_field(Some(FieldId::RedirectDst));
                     return;
                 }
                 let src_raw = self.uis.redir_src.trim().to_string();
@@ -1309,6 +1380,7 @@ impl App {
                     src_raw
                 };
                 let src_port = self.uis.redir_port.trim().to_string();
+                self.uis.overlay_error = None;
                 self.state.show_redir_dialog = false;
                 self.blur();
                 self.controller.dispatch(
@@ -1451,14 +1523,19 @@ impl App {
             Action::SvcToggleHistory => self.uis.show_svc_history = !self.uis.show_svc_history,
             Action::OpenRootPw => {
                 self.uis.root_pw.clear();
+                self.uis.overlay_error = None;
                 self.state.show_root_pw_dialog = true;
                 self.focus_field(Some(FieldId::RootPw));
             }
             Action::ConfirmRootPw => {
                 let pw = self.uis.root_pw.clone();
                 if pw.is_empty() {
+                    self.uis.overlay_shake_t = self.uis.time;
+                    self.uis.overlay_error = Some("Password cannot be empty".to_string());
+                    self.focus_field(Some(FieldId::RootPw));
                     return;
                 }
+                self.uis.overlay_error = None;
                 self.state.show_root_pw_dialog = false;
                 self.uis.root_pw.clear();
                 self.blur();
@@ -1506,9 +1583,12 @@ impl App {
             }
             Action::SshPassSubmit => {
                 if self.state.ssh_pass_draft.is_empty() {
+                    self.uis.overlay_shake_t = self.uis.time;
+                    self.uis.overlay_error = Some("Enter router SSH root password".to_string());
                     self.focus_field(Some(FieldId::SshPassDraft));
                     return;
                 }
+                self.uis.overlay_error = None;
                 self.state.ssh_pass_prompt = false;
                 self.blur();
                 self.controller.dispatch(CoreAction::SubmitSshPassword, &mut self.state, self.platform.as_ref());
@@ -1667,7 +1747,7 @@ impl App {
         };
         let dot_active = self.state.is_app_foreground && (self.state.is_verified || self.state.verifying);
         icons::draw_pulse_dot(ui, dot_x, dot_y, dot_col, dot_active, self.uis.time);
-        ui.hit(Action::Verify, Rect::new(pill.x + 2.0, pill.y + 4.0, 34.0, 28.0));
+        ui.hit(Action::Verify, Rect::new(pill.x - 2.0, pill.y - 3.0, 41.0, 42.0));
 
         let up_x = pill.right() - 5.0 - 16.0;
         let update_busy = self.state.update_state.is_busy();
@@ -1693,7 +1773,7 @@ impl App {
         } else {
             Action::CheckUpdates
         };
-        ui.hit(upd_action, Rect::new(pill.right() - 37.0, pill.y + 4.0, 34.0, 28.0));
+        ui.hit(upd_action, Rect::new(pill.right() - 39.0, pill.y - 3.0, 41.0, 42.0));
 
         if self.uis.banner_t > 0.01 && !self.uis.last_banner_text.is_empty() {
             let bt = self.uis.banner_t.clamp(0.0, 1.0);
@@ -1745,13 +1825,20 @@ impl App {
         ui.with_alpha(vis, |ui| {
             let shadow = Rect::new(dock.x - 1.5, dock.y + 3.0, dock.w + 3.0, dock.h + 4.0);
             ui.rect(shadow, 28.0, 0x46000000);
-            ui.blur_shaped(dock, 18.0, 0x9C141720, 26.0, false);
+            ui.blur_shaped(dock, 18.0, 0xC6141720, 26.0, false);
             ui.stroke(dock, 26.0, RIM_BOTTOM, 0.9);
             ui.rect(Rect::new(dock.x + 18.0, dock.y + 0.5, (dock.w - 36.0).max(0.0), 1.0), 0.5, RIM_TOP);
             let inner = dock.inset(4.0, 4.0);
             let slot_w = inner.w / 5.0;
             let fill_pos = self.uis.page_pos.clamp(0.0, 4.0);
             let sel_x = inner.x + slot_w * fill_pos;
+            let trail_v = self.uis.page_spring_vel;
+            if trail_v.abs() > 0.35 && self.uis.page_velocity > 0.05 {
+                let tw = (trail_v.abs() * 3.8).min(slot_w * 0.45);
+                let tx = if trail_v > 0.0 { sel_x - tw } else { sel_x + slot_w };
+                let trail_a = (self.uis.page_velocity * 0.16).clamp(0.0, 0.14);
+                ui.rect(Rect::new(tx.max(inner.x), inner.y + 2.0, tw, inner.h - 4.0), 20.0, with_alpha(FIBER_BLUE, trail_a));
+            }
             let sel = Rect::new(sel_x, inner.y, slot_w, inner.h);
             ui.rect(sel, 22.0, with_alpha(FIBER_BLUE, 0.18));
             ui.stroke(sel, 22.0, with_alpha(FIBER_BLUE, 0.42), 0.8);
@@ -1901,6 +1988,57 @@ mod tests {
         assert!(per_frame_us < 8000.0, "scene build too slow: {per_frame_us:.1} us");
         assert!(max_bg > 20 && max_bg < 2500);
         assert!(max_fg > 5 && max_fg < 400);
+    }
+
+    #[test]
+    fn spring_fling_carries_velocity_and_settles_cleanly() {
+        let mut app = make_app();
+        app.state.is_verified = true;
+        app.pointer_down(330.0, 420.0);
+        for step in 1..=6 {
+            app.pointer_move(330.0 - step as f32 * 30.0, 420.0);
+            std::thread::sleep(Duration::from_millis(6));
+            app.advance(0.006);
+        }
+        app.pointer_up(150.0, 420.0);
+        assert_eq!(app.uis.page_target, 1);
+        assert!(app.uis.page_spring_vel.abs() > 0.2);
+        for _ in 0..120 {
+            app.advance(0.016);
+        }
+        assert_eq!(app.uis.page_pos, 1.0);
+        assert_eq!(app.uis.page_spring_vel, 0.0);
+        assert_eq!(app.uis.page_velocity, 0.0);
+        assert!(!app.is_animating());
+    }
+
+    #[test]
+    fn overlay_empty_submit_triggers_shake_and_inline_error() {
+        let mut app = make_app();
+        app.dispatch(Action::OpenBlockIp);
+        assert!(app.state.show_block_dialog);
+        app.dispatch(Action::ConfirmBlockIp);
+        assert!(app.state.show_block_dialog);
+        assert!(app.uis.overlay_error.is_some());
+        assert!(app.uis.overlay_shake_t >= 0.0);
+        app.on_char('1');
+        assert!(app.uis.overlay_error.is_none());
+    }
+
+    #[test]
+    fn overscroll_bottom_rubber_bands_and_springs_back() {
+        let mut app = make_app();
+        let max = app.uis.scroll_max_of(ScrollId::Overview);
+        app.uis.scroll.insert(ScrollId::Overview, max);
+        app.pointer_down(200.0, 500.0);
+        app.pointer_move(200.0, 480.0);
+        app.pointer_move(200.0, 360.0);
+        assert!(app.uis.overscroll_bottom > 5.0 && app.uis.overscroll_bottom < 64.0);
+        app.pointer_up(200.0, 360.0);
+        for _ in 0..120 {
+            app.advance(0.016);
+        }
+        assert_eq!(app.uis.overscroll_bottom, 0.0);
     }
 }
 

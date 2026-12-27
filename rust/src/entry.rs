@@ -172,22 +172,22 @@ impl Root {
         if self.width_px <= 1 || self.height_px <= 1 {
             return;
         }
+        let blur_scale = app.uis.device_blur_scale.clamp(0.0, 1.0);
         let moving = (app.uis.page_pos - app.uis.page_target as f32).abs() > 0.002 || app.is_dragging_pager();
-        let motion_dp = if moving {
-            (app.uis.page_velocity * 7.0).clamp(0.0, 7.0)
+        let mx_dp = if moving {
+            (app.uis.page_velocity * 5.0 * blur_scale).clamp(0.0, 5.0)
         } else {
             0.0
         };
-        let motion = if motion_dp > 0.45 {
-            motion_dp * app.scale
-        } else {
-            0.0
-        };
+        let my_dp = (app.uis.scroll_blur_norm * 2.6 * blur_scale).clamp(0.0, 2.6);
+        let motion_x = if mx_dp > 0.45 { mx_dp * app.scale } else { 0.0 };
+        let motion_y = if my_dp > 0.45 { my_dp * app.scale } else { 0.0 };
         let ui = app.build_scene();
-        match view.renderer.render(&ui, app.scale, motion) {
+        match view.renderer.render(&ui, app.scale, motion_x, motion_y) {
             Ok(()) => {
                 self.frames += 1;
                 self.cpu_ms += view.renderer.stats.cpu_ms;
+                app.uis.record_frame_ms(view.renderer.stats.cpu_ms);
             }
             Err(e) => {
                 if self.log_failures < 5 {
@@ -282,7 +282,11 @@ impl ApplicationHandler<()> for Root {
         AndroidPlatform::enable_high_refresh_rate();
         self.view = Some(View { window, renderer });
         self.apply_size(size.width, size.height);
+        let anim = matches!(self.app.as_ref(), Some(a) if a.is_animating());
         self.last_tick = Instant::now();
+        if !anim {
+            self.was_animating = false;
+        }
         event_loop.set_control_flow(ControlFlow::WaitUntil(
             Instant::now() + Duration::from_millis(250),
         ));
@@ -323,9 +327,9 @@ impl ApplicationHandler<()> for Root {
                     let app = self.app.as_mut().unwrap();
                     let now = Instant::now();
                     let dt = if self.was_animating {
-                        (now - self.last_tick).as_secs_f32().clamp(0.0005, 0.05)
+                        (now - self.last_tick).as_secs_f32().clamp(0.001, 0.033)
                     } else {
-                        0.008
+                        (now - self.last_tick).as_secs_f32().clamp(0.001, 0.016)
                     };
                     self.last_tick = now;
                     app.pump(dt);

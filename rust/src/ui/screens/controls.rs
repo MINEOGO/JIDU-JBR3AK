@@ -13,7 +13,7 @@ pub const PRESETS: [u32; 7] = [0xFF00E5FF, 0xFF2F81F7, 0xFF8B5CF6, 0xFFEF4444, 0
 pub fn draw(ui: &mut Ui, st: &AppState, uis: &UiState, ctx: &mut FrameCtx) {
     let vp = Rect::new(0.0, ctx.content_top, ui.vw, (ctx.content_bottom - ctx.content_top).max(1.0));
     let full = Rect::new(0.0, 0.0, ui.vw, ui.vh);
-    let off = uis.scroll_off(ScrollId::Controls);
+    let off = uis.scroll_off(ScrollId::Controls) + uis.overscroll_bottom;
     let mut total_h = 0.0f32;
     ui.with_hit_clip(vp, |ui| {
         ui.with_clip(full, |ui| {
@@ -66,7 +66,7 @@ fn led_card(ui: &mut Ui, st: &AppState, uis: &UiState, ctx: &mut FrameCtx, x: f3
         let cx = x + pad;
         let mut cy = cy0 + pad;
         let pct = (st.led_brightness * 100.0).round() as i32;
-        ui.text("RGB LED Controller", cx, cy + 1.0, 14.0, INK_PRIMARY);
+        ui.text_sb("RGB LED Controller", cx, cy + 1.0, 14.0, INK_PRIMARY);
         let sub = if st.led_enabled {
             format!("Brightness {pct}%")
         } else {
@@ -132,9 +132,10 @@ fn led_card(ui: &mut Ui, st: &AppState, uis: &UiState, ctx: &mut FrameCtx, x: f3
         let sw_gap = 8.0;
         let row_w = PRESETS.len() as f32 * sw_d + (PRESETS.len() - 1) as f32 * sw_gap;
         let mut sx = cx + cw - row_w;
-        for c in &PRESETS {
+        for (i, c) in PRESETS.iter().enumerate() {
             let sel = st.led_enabled && st.led_base_color == *c;
-            let rad = if sel { sw_d * 0.5 * 1.18 } else { sw_d * 0.5 };
+            let anim_t = uis.anim_led_preset_t.get(i).copied().unwrap_or(0.0).clamp(0.0, 1.0);
+            let rad = sw_d * 0.5 * (1.0 + 0.18 * anim_t);
             let px = sx + sw_d * 0.5;
             let py = cy + 16.0;
             ui.circle(px, py, rad, *c);
@@ -144,7 +145,7 @@ fn led_card(ui: &mut Ui, st: &AppState, uis: &UiState, ctx: &mut FrameCtx, x: f3
                 if sel { WHITE } else { BORDER_HAIR },
                 if sel { 2.0 } else { 0.8 },
             );
-            ui.hit(Action::LedPreset(*c), Rect::new(sx - 3.0, cy, sw_d + 6.0, 32.0));
+            ui.hit(Action::LedPreset(*c), Rect::new(sx - 5.0, cy - 2.0, sw_d + 10.0, 36.0));
             sx += sw_d + sw_gap;
         }
         cy += 32.0;
@@ -158,7 +159,7 @@ fn led_card(ui: &mut Ui, st: &AppState, uis: &UiState, ctx: &mut FrameCtx, x: f3
             for c in st.led_history.iter().take(6) {
                 ui.circle(rx + 10.0, cy + 10.0, 10.0, *c);
                 ui.stroke(Rect::new(rx, cy, 20.0, 20.0), 10.0, BORDER_HAIR, 0.8);
-                ui.hit(Action::LedRecent(*c), Rect::new(rx - 2.0, cy - 2.0, 24.0, 24.0));
+                ui.hit(Action::LedRecent(*c), Rect::new(rx - 4.0, cy - 8.0, 28.0, 36.0));
                 rx += 26.0;
             }
         }
@@ -198,7 +199,7 @@ fn service_card(ui: &mut Ui, st: &AppState, uis: &UiState, x: f32, y: f32, w: f3
     jidu_section_card(ui, uis, 4, 1, x, y, w, card_h, |ui, cy0| {
         let cx = x + pad;
         let mut cy = cy0 + pad;
-        ui.text("Service Management", cx, cy + 1.0, 14.0, INK_PRIMARY);
+        ui.text_sb("Service Management", cx, cy + 1.0, 14.0, INK_PRIMARY);
         ui.ellipsized(&format!("{} operations recorded", st.svc_history.len()), cx, cy + 20.0, cw - 92.0, 11.0, INK_MUTED);
         let h_lbl = if uis.show_svc_history { "Hide Log" } else { "History" };
         let h_w = widgets::jidu_pill_width(h_lbl, false);
@@ -237,6 +238,7 @@ fn service_card(ui: &mut Ui, st: &AppState, uis: &UiState, x: f32, y: f32, w: f3
                 Some(ServiceStatus::Error) => Some("Failed"),
                 _ => None,
             };
+            let is_running = status == Some(ServiceStatus::Running);
             widgets::jidu_action_tile(
                 ui,
                 uis,
@@ -245,9 +247,9 @@ fn service_card(ui: &mut Ui, st: &AppState, uis: &UiState, x: f32, y: f32, w: f3
                 title,
                 tint,
                 danger,
-                status == Some(ServiceStatus::Running),
+                is_running,
                 sub,
-                true,
+                !is_running,
                 action,
             );
         }
@@ -278,7 +280,7 @@ fn service_card(ui: &mut Ui, st: &AppState, uis: &UiState, x: f32, y: f32, w: f3
                 if ly > box_r.bottom() - 4.0 {
                     break;
                 }
-                ui.ellipsized(line, box_r.x, ly, box_r.w, 11.0, INK_MUTED);
+                ui.ellipsized_w(line, box_r.x, ly, box_r.w, 11.0, INK_MUTED, 0, true);
                 ly += 15.0;
             }
         });
@@ -299,7 +301,7 @@ fn app_card(ui: &mut Ui, st: &AppState, uis: &UiState, x: f32, y: f32, w: f32) -
     jidu_section_card(ui, uis, 4, 2, x, y, w, card_h, |ui, cy0| {
         let cx = x + pad;
         let mut cy = cy0 + pad;
-        ui.text("Application & Updates", cx, cy + 2.0, 14.0, INK_PRIMARY);
+        ui.text_sb("Application & Updates", cx, cy + 2.0, 14.0, INK_PRIMARY);
         cy += 26.0 + gap;
 
         let (btn_lbl, busy) = match &st.update_state {
@@ -309,7 +311,7 @@ fn app_card(ui: &mut Ui, st: &AppState, uis: &UiState, x: f32, y: f32, w: f32) -
             _ => ("Check Updates".to_string(), false),
         };
         let bw = widgets::jidu_pill_width(&btn_lbl, true);
-        ui.text("airfiber jbr3ak", cx, cy + 2.0, 15.0, INK_PRIMARY);
+        ui.text_sb("airfiber jbr3ak", cx, cy + 2.0, 15.0, INK_PRIMARY);
         ui.ellipsized(&format!("v{} • JIDU 6j01 / 6j11", st.app_version), cx, cy + 22.0, cw - bw - 10.0, 12.0, INK_MUTED);
         let act = if matches!(st.update_state, UpdateState::Ready { .. }) {
             Action::UpdateInstall

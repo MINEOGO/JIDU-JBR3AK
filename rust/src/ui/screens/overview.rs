@@ -11,7 +11,7 @@ use crate::models::fmt_bytes;
 pub fn draw(ui: &mut Ui, st: &AppState, uis: &UiState, ctx: &mut FrameCtx) {
     let vp = Rect::new(0.0, ctx.content_top, ui.vw, (ctx.content_bottom - ctx.content_top).max(1.0));
     let full = Rect::new(0.0, 0.0, ui.vw, ui.vh);
-    let off = uis.scroll_off(ScrollId::Overview);
+    let off = uis.scroll_off(ScrollId::Overview) + uis.overscroll_bottom;
     let mut total_h = 0.0f32;
     ui.with_hit_clip(vp, |ui| {
         ui.with_clip(full, |ui| {
@@ -373,12 +373,28 @@ fn telemetry_card(ui: &mut Ui, st: &AppState, uis: &UiState, x: f32, y: f32, w: 
         }
 
         let live = st.is_verified && !st.telemetry_paused;
-        let cpu_vals: Vec<f32> = st.visible_samples(&st.cpu_hist).iter().map(|s| s.value).collect();
-        let ram_vals: Vec<f32> = st.visible_samples(&st.ram_hist).iter().map(|s| s.value).collect();
+        let mut cpu_buf = [0.0f32; 18];
+        let mut ram_buf = [0.0f32; 18];
+        let mut dl_buf = [0.0f32; 18];
+        let mut ul_buf = [0.0f32; 18];
+        let fill_buf = |src: &[crate::models::TelemetrySample], dst: &mut [f32; 18]| -> usize {
+            let n = src.len().min(18);
+            let skip = src.len().saturating_sub(n);
+            for (i, s) in src[skip..].iter().enumerate() {
+                dst[i] = s.value;
+            }
+            n
+        };
+        let cpu_n = fill_buf(st.visible_samples(&st.cpu_hist), &mut cpu_buf);
+        let ram_n = fill_buf(st.visible_samples(&st.ram_hist), &mut ram_buf);
         let dl_samples = st.visible_samples(&st.dl_hist);
         let ul_samples = st.visible_samples(&st.ul_hist);
-        let dl_vals: Vec<f32> = dl_samples.iter().map(|s| s.value).collect();
-        let ul_vals: Vec<f32> = ul_samples.iter().map(|s| s.value).collect();
+        let dl_n = fill_buf(dl_samples, &mut dl_buf);
+        let ul_n = fill_buf(ul_samples, &mut ul_buf);
+        let cpu_vals = &cpu_buf[..cpu_n];
+        let ram_vals = &ram_buf[..ram_n];
+        let dl_vals = &dl_buf[..dl_n];
+        let ul_vals = &ul_buf[..ul_n];
 
         let tw = (cw - 10.0) * 0.5;
         let cpu_r = Rect::new(cx, cy, tw, tile1_h);
@@ -534,7 +550,7 @@ fn storage_card(ui: &mut Ui, st: &AppState, uis: &UiState, x: f32, y: f32, w: f3
         widgets::progress(ui, Rect::new(cx, cy, cw, 8.0), (uis.anim_disk_pct / 100.0).clamp(0.0, 1.0), bar_col);
         cy += 8.0 + gap;
 
-        let tap = Rect::new(cx, cy - 2.0, cw, 22.0);
+        let tap = Rect::new(cx, cy - 12.0, cw, 44.0);
         ui.text(
             if warn { "Low flash storage remaining" } else { "Tap for partition breakdown" },
             cx,
@@ -542,7 +558,7 @@ fn storage_card(ui: &mut Ui, st: &AppState, uis: &UiState, x: f32, y: f32, w: f3
             11.0,
             if warn { SYSTEM_RED } else { INK_MUTED },
         );
-        ui.text_r(if uis.show_disk_details { "Hide" } else { "Details" }, cx + cw, cy, 11.0, FIBER_BLUE);
+        ui.text_r_sb(if uis.show_disk_details { "Hide" } else { "Details" }, cx + cw, cy, 11.0, FIBER_BLUE);
         ui.hit(Action::ToggleDiskDetails, tap);
         cy += 18.0 + gap;
 
@@ -598,7 +614,7 @@ fn jailbreak_card(ui: &mut Ui, st: &AppState, uis: &UiState, x: f32, y: f32, w: 
             INK_MUTED,
             -std::f32::consts::FRAC_PI_2 * (1.0 - uc_t),
         );
-        ui.hit(Action::ToggleUnlockCard, Rect::new(cx, cy - 4.0, cw, 30.0));
+        ui.hit(Action::ToggleUnlockCard, Rect::new(cx, cy - 10.0, cw, 44.0));
         if uc_t <= 0.01 {
             return;
         }
@@ -669,8 +685,15 @@ fn jailbreak_card(ui: &mut Ui, st: &AppState, uis: &UiState, x: f32, y: f32, w: 
         ui.with_clip(box_r, |ui| {
             let mut ly = cy + 8.0;
             for line in st.logs.iter().skip(start) {
-                let shown = ellipsize(line, 11.0, box_r.w);
-                ui.text(&shown, box_r.x, ly, 11.0, 0xFF86EFAC);
+                let shown = ellipsize_styled(line, 11.0, box_r.w, true);
+                let col = if line.contains("[!!]") || line.contains("[err]") {
+                    0xFFFCA5A5
+                } else if line.contains("warn") {
+                    WARM_AMBER
+                } else {
+                    0xFF86EFAC
+                };
+                ui.text_mono(&shown, box_r.x, ly, 11.0, col);
                 ly += lh;
             }
         });
@@ -681,7 +704,7 @@ fn jailbreak_card(ui: &mut Ui, st: &AppState, uis: &UiState, x: f32, y: f32, w: 
             let row = Rect::new(cx, cy, cw, 48.0);
             ui.rect(row, 12.0, SURFACE2);
             ui.stroke(row, 12.0, BORDER_HAIR, 0.8);
-            ui.ellipsized(&format!("ssh root@{}", st.target_host), row.x + 12.0, row.y + 16.0, row.w - 60.0, 12.0, SIGNAL_CYAN);
+            ui.ellipsized_w(&format!("ssh root@{}", st.target_host), row.x + 12.0, row.y + 16.0, row.w - 60.0, 12.0, SIGNAL_CYAN, 0, true);
             let copied = time < uis.copy_ack_until;
             widgets::jidu_icon_button(
                 ui,

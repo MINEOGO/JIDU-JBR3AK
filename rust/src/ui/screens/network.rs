@@ -12,7 +12,7 @@ use crate::network::firewall::filter_rules;
 pub fn draw(ui: &mut Ui, st: &AppState, uis: &UiState, ctx: &mut FrameCtx) {
     let vp = Rect::new(0.0, ctx.content_top, ui.vw, (ctx.content_bottom - ctx.content_top).max(1.0));
     let full = Rect::new(0.0, 0.0, ui.vw, ui.vh);
-    let off = uis.scroll_off(ScrollId::Network);
+    let off = uis.scroll_off(ScrollId::Network) + uis.overscroll_bottom;
     let mut total_h = 0.0f32;
     ui.with_hit_clip(vp, |ui| {
         ui.with_clip(full, |ui| {
@@ -33,8 +33,8 @@ pub fn draw(ui: &mut Ui, st: &AppState, uis: &UiState, ctx: &mut FrameCtx) {
         );
         y += 40.0 + 12.0;
         match st.net_section {
-            NetSection::Devices => y = devices_tab(ui, st, uis, ctx, x, y, w),
-            NetSection::Firewall => y = firewall_tab(ui, st, uis, ctx, x, y, w),
+            NetSection::Devices => y = devices_tab(ui, st, uis, ctx, vp, off, x, y, w),
+            NetSection::Firewall => y = firewall_tab(ui, st, uis, ctx, vp, off, x, y, w),
             NetSection::Diagnostics => y = diagnostics_tab(ui, st, uis, ctx, x, y, w),
         }
         total_h = y - vp.y + 10.0;
@@ -44,7 +44,7 @@ pub fn draw(ui: &mut Ui, st: &AppState, uis: &UiState, ctx: &mut FrameCtx) {
     ctx.record_scroll(ScrollId::Network, total_h, vp.h);
 }
 
-fn devices_tab(ui: &mut Ui, st: &AppState, uis: &UiState, ctx: &mut FrameCtx, x: f32, y: f32, w: f32) -> f32 {
+fn devices_tab(ui: &mut Ui, st: &AppState, uis: &UiState, ctx: &mut FrameCtx, vp: Rect, off: f32, x: f32, y: f32, w: f32) -> f32 {
     let pad = 14.0;
     let gap = 12.0;
     let cw = w - pad * 2.0;
@@ -71,7 +71,7 @@ fn devices_tab(ui: &mut Ui, st: &AppState, uis: &UiState, ctx: &mut FrameCtx, x:
         let mut cy = cy0 + pad;
         let active_n = st.devices.iter().filter(|d| !d.blocked).count();
         let blocked_n = st.devices.iter().filter(|d| d.blocked).count();
-        ui.text("Connected Devices", cx, cy + 1.0, 14.0, INK_PRIMARY);
+        ui.text_sb("Connected Devices", cx, cy + 1.0, 14.0, INK_PRIMARY);
         ui.ellipsized(&format!("{active_n} active • {blocked_n} blocked"), cx, cy + 20.0, cw - 46.0, 11.0, INK_MUTED);
         widgets::jidu_icon_button(ui, uis, cx + cw - 36.0, cy, Icon::Refresh, FIBER_BLUE, st.loading_devices, false, true, Action::ScanDevices);
         cy += 36.0 + gap;
@@ -119,6 +119,7 @@ fn devices_tab(ui: &mut Ui, st: &AppState, uis: &UiState, ctx: &mut FrameCtx, x:
             let exp = uis.expanded_devices.contains(&d.mac);
             let row_h = if exp { 134.0 } else { 64.0 };
             let r = Rect::new(cx, cy, cw, row_h);
+            if r.bottom() - off >= vp.y - 24.0 && r.y - off <= vp.bottom() + 24.0 {
             widgets::interactive_row_card(
                 ui,
                 uis,
@@ -144,8 +145,8 @@ fn devices_tab(ui: &mut Ui, st: &AppState, uis: &UiState, ctx: &mut FrameCtx, x:
                     let b_lbl = if d.blocked { "BLOCKED" } else { "ONLINE" };
                     let bw = text_width(b_lbl, 10.0) + 16.0 + if !d.blocked { 18.0 } else { 0.0 };
                     let bw = bw.max(38.0);
-                    ui.ellipsized(&d.name, ir.x + 44.0, ir.y + 1.0, ir.w - 44.0 - bw - 8.0, 14.0, INK_PRIMARY);
-                    ui.ellipsized(&format!("{} • {}", d.ip, d.mac), ir.x + 44.0, ir.y + 21.0, ir.w - 44.0 - bw - 8.0, 11.0, INK_MUTED);
+                    ui.ellipsized_w(&d.name, ir.x + 44.0, ir.y + 1.0, ir.w - 44.0 - bw - 8.0, 14.0, INK_PRIMARY, 1, false);
+                    ui.ellipsized_w(&format!("{} • {}", d.ip, d.mac), ir.x + 44.0, ir.y + 21.0, ir.w - 44.0 - bw - 8.0, 11.0, INK_MUTED, 0, true);
                     widgets::jidu_status_badge(ui, ir.right() - bw, ir.y + 9.0, b_lbl, b_col, !d.blocked, ctx.time);
 
                     if exp {
@@ -198,12 +199,13 @@ fn devices_tab(ui: &mut Ui, st: &AppState, uis: &UiState, ctx: &mut FrameCtx, x:
                     }
                 },
             );
+            }
             cy += row_h;
         }
     })
 }
 
-fn firewall_tab(ui: &mut Ui, st: &AppState, uis: &UiState, ctx: &mut FrameCtx, x: f32, y: f32, w: f32) -> f32 {
+fn firewall_tab(ui: &mut Ui, st: &AppState, uis: &UiState, ctx: &mut FrameCtx, vp: Rect, off: f32, x: f32, y: f32, w: f32) -> f32 {
     let pad = 14.0;
     let gap = 12.0;
     let cw = w - pad * 2.0;
@@ -244,7 +246,7 @@ fn firewall_tab(ui: &mut Ui, st: &AppState, uis: &UiState, ctx: &mut FrameCtx, x
     jidu_section_card(ui, uis, 2, 0, x, y, w, card_h, |ui, cy0| {
         let cx = x + pad;
         let mut cy = cy0 + pad;
-        ui.text("Firewall & Traffic Redirect", cx, cy + 1.0, 14.0, INK_PRIMARY);
+        ui.text_sb("Firewall & Traffic Redirect", cx, cy + 1.0, 14.0, INK_PRIMARY);
         ui.ellipsized(&format!("{} filter • {} NAT redirect", st.fw_rules.len(), st.redir_rules.len()), cx, cy + 20.0, cw - 86.0, 11.0, INK_MUTED);
         widgets::jidu_icon_button(ui, uis, cx + cw - 78.0, cy, Icon::Info, WARM_AMBER, false, false, true, Action::ToggleHttpsTooltip);
         widgets::jidu_icon_button(ui, uis, cx + cw - 36.0, cy, Icon::Refresh, FIBER_BLUE, st.loading_fw, false, true, Action::FwReload);
@@ -302,18 +304,19 @@ fn firewall_tab(ui: &mut Ui, st: &AppState, uis: &UiState, ctx: &mut FrameCtx, x
             let lines = if exp {
                 wrap_text(rule, 11.0, cw - 68.0).into_iter().take(4).collect::<Vec<_>>()
             } else {
-                vec![ellipsize(rule, 11.0, cw - 68.0)]
+                vec![ellipsize_styled(rule, 11.0, cw - 68.0, true)]
             };
             let rh = (40.0 + lines.len() as f32 * 14.5).max(58.0);
             let r = Rect::new(cx, cy, cw, rh);
             let can_del = rule.starts_with("-A ");
+            if r.bottom() - off >= vp.y - 24.0 && r.y - off <= vp.bottom() + 24.0 {
             widgets::interactive_row_card(ui, uis, r, exp, FIBER_BLUE, SURFACE2, Action::FwExpandRule((*rule).clone()), None, |ui, ir| {
                 let eyebrow = if is_nat { "NAT PREROUTING DNAT" } else { "FILTER DROP/REJECT" };
                 let ec = if is_nat { SIGNAL_CYAN } else { SYSTEM_RED };
-                ui.text(eyebrow, ir.x, ir.y, 10.0, ec);
+                ui.text_b(eyebrow, ir.x, ir.y, 10.0, ec);
                 let mut ly = ir.y + 16.0;
                 for l in &lines {
-                    ui.text(l, ir.x, ly, 11.0, INK_PRIMARY);
+                    ui.text_mono(l, ir.x, ly, 11.0, INK_PRIMARY);
                     ly += 14.5;
                 }
                 if can_del {
@@ -331,6 +334,7 @@ fn firewall_tab(ui: &mut Ui, st: &AppState, uis: &UiState, ctx: &mut FrameCtx, x
                     );
                 }
             });
+            }
             cy += rh;
         }
     })
@@ -346,7 +350,7 @@ fn diagnostics_tab(ui: &mut Ui, st: &AppState, uis: &UiState, ctx: &mut FrameCtx
     let mut next_y = jidu_section_card(ui, uis, 2, 0, x, y, w, card_h, |ui, cy0| {
         let cx = x + pad;
         let mut cy = cy0 + pad;
-        ui.text("Network Diagnostics", cx, cy + 1.0, 14.0, INK_PRIMARY);
+        ui.text_sb("Network Diagnostics", cx, cy + 1.0, 14.0, INK_PRIMARY);
         let sub = if let Some(tool) = &st.active_diag_tool {
             format!("Running {tool}…")
         } else if st.last_diag_ms > 0 {
@@ -407,7 +411,7 @@ fn diagnostics_tab(ui: &mut Ui, st: &AppState, uis: &UiState, ctx: &mut FrameCtx
             let mut ly = ir.y - off;
             for line in &lines {
                 if ly + lh >= ir.y && ly <= ir.bottom() {
-                    ui.text(line, ir.x, ly, 11.0, 0xFFBAE6FD);
+                    ui.text_mono(line, ir.x, ly, 11.0, 0xFFBAE6FD);
                 }
                 ly += lh;
             }
@@ -430,7 +434,7 @@ fn diagnostics_tab(ui: &mut Ui, st: &AppState, uis: &UiState, ctx: &mut FrameCtx
         next_y = jidu_section_card(ui, uis, 2, 1, x, next_y, w, h_card, |ui, cy0| {
             let cx = x + pad;
             let mut cy = cy0 + pad;
-            ui.text("Diagnostic History", cx, cy + 2.0, 14.0, INK_PRIMARY);
+            ui.text_sb("Diagnostic History", cx, cy + 2.0, 14.0, INK_PRIMARY);
             icons::draw_rot(
                 ui,
                 Icon::ChevronDown,
@@ -463,12 +467,12 @@ fn diagnostics_tab(ui: &mut Ui, st: &AppState, uis: &UiState, ctx: &mut FrameCtx
                         widgets::interactive_row_card(ui, uis, r, exp, FIBER_BLUE, SURFACE2, Action::DiagExpand(idx), None, |ui, ir| {
                             let lbl = format!("{}ms", entry.duration_ms);
                             let bw = text_width(&lbl, 10.0) + 16.0;
-                            ui.ellipsized(&format!("{} • {}", entry.tool, entry.target), ir.x, ir.y + 3.0, ir.w - bw - 8.0, 12.0, INK_PRIMARY);
+                            ui.ellipsized_w(&format!("{} • {}", entry.tool, entry.target), ir.x, ir.y + 3.0, ir.w - bw - 8.0, 12.0, INK_PRIMARY, 1, false);
                             widgets::jidu_status_badge(ui, ir.right() - bw, ir.y, &lbl, if entry.ok { ROOT_GREEN } else { SYSTEM_RED }, false, ctx.time);
                             if exp {
                                 let mut ly = ir.y + 30.0;
                                 for l in &out_lines {
-                                    ui.text(l, ir.x, ly, 10.0, INK_MUTED);
+                                    ui.text_mono(l, ir.x, ly, 10.0, INK_MUTED);
                                     ly += 14.0;
                                 }
                             }

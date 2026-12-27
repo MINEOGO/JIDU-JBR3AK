@@ -36,7 +36,7 @@ pub fn draw(ui: &mut Ui, st: &AppState, uis: &UiState, ctx: &mut FrameCtx) {
     }
     let btns_w = 4.0 * 36.0 + 3.0 * 5.0;
     let path_w = (cx + cw - path_x - btns_w - 6.0).max(40.0);
-    ui.ellipsized(&st.fm_path, path_x, cy + 10.0, path_w, 12.0, SIGNAL_CYAN);
+    ui.ellipsized_w(&st.fm_path, path_x, cy + 10.0, path_w, 12.0, SIGNAL_CYAN, 0, true);
 
     let mut ix = cx + cw - btns_w;
     let path_copied = ctx.time < uis.fm_path_ack_until;
@@ -161,7 +161,7 @@ pub fn draw(ui: &mut Ui, st: &AppState, uis: &UiState, ctx: &mut FrameCtx) {
         return;
     }
 
-    let off = uis.scroll_off(ScrollId::Files);
+    let off = uis.scroll_off(ScrollId::Files) + uis.overscroll_bottom;
     let mut total_h = 0.0f32;
     ui.with_hit_clip(list_vp, |ui| {
         ui.with_clip(list_clip, |ui| {
@@ -211,13 +211,13 @@ pub fn draw(ui: &mut Ui, st: &AppState, uis: &UiState, ctx: &mut FrameCtx) {
                         tx += 30.0;
                         let tail_w = if e.is_dir { 62.0 } else { 42.0 };
                         let tw = (ir.right() - tx - tail_w).max(20.0);
-                        ui.ellipsized(&e.name, tx, ir.y + 1.0, tw, 13.0, INK_PRIMARY);
+                        ui.ellipsized_w(&e.name, tx, ir.y + 1.0, tw, 13.0, INK_PRIMARY, 1, false);
                         let meta = if e.is_dir {
                             format!("{} • {}", e.perms, e.modified)
                         } else {
                             format!("{} • {}", fmt_bytes(e.size_bytes), e.perms)
                         };
-                        ui.ellipsized(&meta, tx, ir.y + 20.0, tw, 10.0, INK_MUTED);
+                        ui.ellipsized_w(&meta, tx, ir.y + 20.0, tw, 10.0, INK_MUTED, 0, true);
                         let info_x = ir.right() - if e.is_dir { 58.0 } else { 36.0 };
                         widgets::jidu_icon_button(
                             ui,

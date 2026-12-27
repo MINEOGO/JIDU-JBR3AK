@@ -36,6 +36,23 @@ pub struct UiState {
     pub page_pos: f32,
     pub page_target: usize,
     pub page_velocity: f32,
+    pub page_spring_vel: f32,
+    pub scroll_target: Option<(ScrollId, f32)>,
+    pub scroll_blur_norm: f32,
+    pub overscroll_bottom: f32,
+    pub overscroll_bottom_vel: f32,
+    pub pull_vel: f32,
+    pub seg_range_vel: f32,
+    pub seg_net_vel: f32,
+    pub dock_vis_vel: f32,
+    pub sheet_snap_vel: f32,
+    pub device_blur_scale: f32,
+    pub slow_frame_streak: u8,
+    pub fast_frame_streak: u8,
+    pub reduced_motion: bool,
+    pub anim_led_preset_t: [f32; 7],
+    pub overlay_shake_t: f32,
+    pub overlay_error: Option<String>,
     pub widgets_open: bool,
     pub conn_details_open: bool,
     pub unlock_card_open: bool,
@@ -149,6 +166,23 @@ impl UiState {
             page_pos: 0.0,
             page_target: 0,
             page_velocity: 0.0,
+            page_spring_vel: 0.0,
+            scroll_target: None,
+            scroll_blur_norm: 0.0,
+            overscroll_bottom: 0.0,
+            overscroll_bottom_vel: 0.0,
+            pull_vel: 0.0,
+            seg_range_vel: 0.0,
+            seg_net_vel: 0.0,
+            dock_vis_vel: 0.0,
+            sheet_snap_vel: 0.0,
+            device_blur_scale: 1.0,
+            slow_frame_streak: 0,
+            fast_frame_streak: 0,
+            reduced_motion: false,
+            anim_led_preset_t: [0.0; 7],
+            overlay_shake_t: -10.0,
+            overlay_error: None,
             widgets_open: false,
             conn_details_open: false,
             unlock_card_open: true,
@@ -284,6 +318,9 @@ impl UiState {
     }
 
     pub fn card_enter(&self, tab: usize, index: usize) -> (f32, f32, f32) {
+        if self.reduced_motion {
+            return (1.0, 0.0, 1.0);
+        }
         let raw = self.tab_enter_t.get(tab).copied().unwrap_or(1.0);
         let delay = (index.min(4) as f32) * 0.032;
         let t = ((raw - delay) / 0.28).clamp(0.0, 1.0);
@@ -292,6 +329,47 @@ impl UiState {
         let dy = (1.0 - ease) * 14.0;
         let scale = 0.988 + ease * 0.012;
         (alpha, dy, scale)
+    }
+
+    pub fn record_frame_ms(&mut self, dt_ms: f32) {
+        if self.reduced_motion {
+            self.device_blur_scale = 0.0;
+            return;
+        }
+        if dt_ms > 28.0 {
+            self.slow_frame_streak = self.slow_frame_streak.saturating_add(1);
+            self.fast_frame_streak = 0;
+            if self.slow_frame_streak >= 8 {
+                self.device_blur_scale = (self.device_blur_scale - 0.25).max(0.0);
+                self.slow_frame_streak = 0;
+            }
+        } else if (2.0..=18.0).contains(&dt_ms) {
+            self.fast_frame_streak = self.fast_frame_streak.saturating_add(1);
+            self.slow_frame_streak = 0;
+            if self.fast_frame_streak >= 45 && self.device_blur_scale < 1.0 {
+                self.device_blur_scale = (self.device_blur_scale + 0.25).min(1.0);
+                self.fast_frame_streak = 0;
+            }
+        }
+    }
+}
+
+pub fn spring_step(pos: &mut f32, vel: &mut f32, target: f32, stiffness: f32, damping_ratio: f32, dt: f32) {
+    let dt = dt.clamp(0.0, 0.05);
+    if dt <= 0.0 {
+        return;
+    }
+    let steps = ((dt / 0.004).ceil() as usize).clamp(1, 10);
+    let h = dt / steps as f32;
+    let c = 2.0 * damping_ratio * stiffness.sqrt();
+    for _ in 0..steps {
+        let accel = stiffness * (target - *pos) - c * (*vel);
+        *vel += accel * h;
+        *pos += *vel * h;
+    }
+    if (target - *pos).abs() < 0.0012 && vel.abs() < 0.004 {
+        *pos = target;
+        *vel = 0.0;
     }
 }
 
