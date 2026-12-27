@@ -3,7 +3,7 @@ use super::draw::*;
 use super::icons::{self, Icon};
 use super::overlays;
 use super::screens;
-use super::state::{spring_step, FrameCtx, ScrollId, UiState};
+use super::state::{spring_step, AnimTrack, FrameCtx, ScrollId, UiState};
 use crate::app::controller::Action as CoreAction;
 use crate::app::state::AppState;
 use crate::app::Controller;
@@ -25,7 +25,9 @@ const DRAG_THRESHOLD: f32 = 10.0;
 enum DragMode {
     None,
     Vertical(ScrollId),
+    HorizScroll(&'static str),
     TermScroll,
+    ConsoleScroll,
     Slider,
     Wheel,
     Pager,
@@ -51,6 +53,8 @@ struct PointerState {
     mode: DragMode,
     scroll_at_down: f32,
     term_at_down: f32,
+    horiz_at_down: f32,
+    console_at_down: f32,
     page_base: f32,
     hit: Option<Hit>,
 }
@@ -77,6 +81,8 @@ impl PointerState {
             mode: DragMode::None,
             scroll_at_down: 0.0,
             term_at_down: 0.0,
+            horiz_at_down: 0.0,
+            console_at_down: 0.0,
             page_base: 0.0,
             hit: None,
         }
@@ -175,18 +181,32 @@ impl App {
         self.sync_modal_focus();
     }
 
+    fn push_tab_history(&mut self, cur: usize) {
+        if cur != self.uis.last_recorded_tab {
+            if self.uis.tab_history.last().copied() != Some(self.uis.last_recorded_tab) {
+                self.uis.tab_history.push(self.uis.last_recorded_tab);
+            }
+            if self.uis.tab_history.len() > 12 {
+                self.uis.tab_history.remove(0);
+            }
+            self.uis.last_recorded_tab = cur;
+        }
+    }
+
     fn advance_motion(&mut self, dt: f32) {
         let k_fast = 1.0 - (-dt * 18.0).exp();
         let k_spring = 1.0 - (-dt * 14.0).exp();
         let k_num = 1.0 - (-dt * 8.5).exp();
 
         let cur = self.uis.screen;
+        self.push_tab_history(cur);
         if cur != self.uis.hdr_screen {
             self.uis.hdr_prev = self.uis.hdr_screen;
             self.uis.hdr_screen = cur;
             self.uis.hdr_t = 0.0;
-        } else if self.uis.hdr_t < 1.0 {
-            self.uis.hdr_t = (self.uis.hdr_t + dt / 0.17).min(1.0);
+            self.uis.hdr_vel = 0.0;
+        } else if self.uis.hdr_t < 1.0 || self.uis.hdr_vel.abs() > 0.002 {
+            spring_step(&mut self.uis.hdr_t, &mut self.uis.hdr_vel, 1.0, 440.0, 0.85, dt);
         }
 
         if !self.uis.tab_visited[cur] {
@@ -200,6 +220,11 @@ impl App {
         }
 
         let overlay = overlays::active(&self.state);
+        if overlay {
+            self.uis.last_overlay = overlays::snapshot(&self.state);
+        } else if self.uis.overlay_t <= 0.01 {
+            self.uis.last_overlay = None;
+        }
         let dock_should_show = !self.state.term_expanded && !self.uis.ime_visible && self.uis.focus.is_none() && !overlay;
         let dock_target = if dock_should_show { 1.0 } else { 0.0 };
         spring_step(&mut self.uis.dock_vis, &mut self.uis.dock_vis_vel, dock_target, 440.0, 0.85, dt);
@@ -212,9 +237,10 @@ impl App {
             if is_new {
                 self.uis.banner_check_t = 0.0;
             }
-            self.uis.banner_t += (1.0 - self.uis.banner_t) * k_fast;
+            spring_step(&mut self.uis.banner_t, &mut self.uis.banner_vel, 1.0, 460.0, 0.68, dt);
             self.uis.banner_check_t = (self.uis.banner_check_t + dt / 0.30).min(1.0);
         } else {
+            self.uis.banner_vel = 0.0;
             self.uis.banner_t += (0.0 - self.uis.banner_t) * k_fast;
             if self.uis.banner_t < 0.01 {
                 self.uis.banner_t = 0.0;
@@ -223,23 +249,112 @@ impl App {
         }
 
         let net_t = self.state.net_section as usize as f32;
-        spring_step(&mut self.uis.seg_net_pos, &mut self.uis.seg_net_vel, net_t, 520.0, 0.82, dt);
+        spring_step(&mut self.uis.seg_net_pos, &mut self.uis.seg_net_vel, net_t, 520.0, 0.78, dt);
         let rng_t = self.state.telemetry_range_idx as f32;
-        spring_step(&mut self.uis.seg_range_pos, &mut self.uis.seg_range_vel, rng_t, 520.0, 0.82, dt);
+        spring_step(&mut self.uis.seg_range_pos, &mut self.uis.seg_range_vel, rng_t, 520.0, 0.78, dt);
 
         let boot_t = if self.state.boot_ssh { 1.0 } else { 0.0 };
-        self.uis.boot_sw_t += (boot_t - self.uis.boot_sw_t) * k_fast;
+        spring_step(&mut self.uis.boot_sw_t, &mut self.uis.boot_sw_vel, boot_t, 460.0, 0.68, dt);
         let led_t = if self.state.led_enabled { 1.0 } else { 0.0 };
-        self.uis.led_sw_t += (led_t - self.uis.led_sw_t) * k_fast;
+        spring_step(&mut self.uis.led_sw_t, &mut self.uis.led_sw_vel, led_t, 460.0, 0.68, dt);
         for (i, &c) in super::screens::controls::PRESETS.iter().enumerate() {
-            let sel = self.state.led_enabled && self.state.led_base_color == c;
-            step_bool(&mut self.uis.anim_led_preset_t[i], sel, k_fast);
+            let sel = if self.state.led_enabled && self.state.led_base_color == c { 1.0 } else { 0.0 };
+            spring_step(&mut self.uis.anim_led_preset_t[i], &mut self.uis.anim_led_preset_vel[i], sel, 460.0, 0.68, dt);
+        }
+        let eff_c = self.state.effective_led_color();
+        let tgt_rgb = [
+            ((eff_c >> 16) & 0xFF) as f32 / 255.0,
+            ((eff_c >> 8) & 0xFF) as f32 / 255.0,
+            (eff_c & 0xFF) as f32 / 255.0,
+        ];
+        for ch in 0..3 {
+            spring_step(&mut self.uis.anim_led_rgb[ch], &mut self.uis.anim_led_rgb_vel[ch], tgt_rgb[ch], 440.0, 0.85, dt);
+        }
+        let k_slider = 1.0 - (-dt * 26.0).exp();
+        self.uis.anim_led_brightness += (self.state.led_brightness - self.uis.anim_led_brightness) * k_slider;
+        if (self.state.led_brightness - self.uis.anim_led_brightness).abs() < 0.001 {
+            self.uis.anim_led_brightness = self.state.led_brightness;
+        }
+        spring_step(&mut self.uis.anim_exploit_prog, &mut self.uis.anim_exploit_prog_vel, self.state.exploit_progress.clamp(0.0, 1.0), 440.0, 0.85, dt);
+        let dl_tgt = match &self.state.update_state {
+            UpdateState::Downloading { progress, .. } => progress.clamp(0.0, 1.0),
+            _ => 0.0,
+        };
+        spring_step(&mut self.uis.anim_dl_prog, &mut self.uis.anim_dl_prog_vel, dl_tgt, 440.0, 0.85, dt);
+
+        let term_rad_t = if self.state.term_expanded { 22.0 } else { 16.0 };
+        spring_step(&mut self.uis.anim_term_rad, &mut self.uis.anim_term_rad_vel, term_rad_t, 440.0, 0.85, dt);
+        let term_hpad_t = if self.state.term_expanded { 6.0 } else { 14.0 };
+        spring_step(&mut self.uis.anim_term_hpad, &mut self.uis.anim_term_hpad_vel, term_hpad_t, 440.0, 0.85, dt);
+        let max_tscroll = self.uis.scroll_max_of(ScrollId::Terminal);
+        let cur_tscroll = self.uis.term_scroll.clamp(0.0, max_tscroll);
+        let scroll_btn_t = if max_tscroll > 36.0 && cur_tscroll > 24.0 { 1.0 } else { 0.0 };
+        if scroll_btn_t > 0.5 {
+            spring_step(&mut self.uis.anim_term_scroll_btn, &mut self.uis.anim_term_scroll_btn_vel, 1.0, 460.0, 0.68, dt);
+        } else {
+            self.uis.anim_term_scroll_btn_vel = 0.0;
+            self.uis.anim_term_scroll_btn += (0.0 - self.uis.anim_term_scroll_btn) * k_fast;
+            if self.uis.anim_term_scroll_btn < 0.01 {
+                self.uis.anim_term_scroll_btn = 0.0;
+            }
+        }
+        if self.state.term_out.len() != self.uis.term_out_len {
+            let was_at_bottom = self.uis.term_scroll <= 28.0;
+            self.uis.term_out_len = self.state.term_out.len();
+            if was_at_bottom && self.uis.term_scroll > 0.5 {
+                self.uis.term_scroll_target = Some(0.0);
+            }
+        }
+        if let Some(tgt) = self.uis.term_scroll_target {
+            let k_ts = 1.0 - (-dt * 18.0).exp();
+            self.uis.term_scroll += (tgt - self.uis.term_scroll) * k_ts;
+            if (tgt - self.uis.term_scroll).abs() < 0.6 {
+                self.uis.term_scroll = tgt;
+                self.uis.term_scroll_target = None;
+            }
+        }
+
+        if self.state.logs.len() != self.uis.prev_logs_len {
+            self.uis.prev_logs_len = self.state.logs.len();
+            self.uis.exploit_log_scroll = self.uis.exploit_log_max;
+        }
+        let cur_sugs = super::screens::terminal::matching_suggestions(&self.state.term_cmd);
+        if !cur_sugs.is_empty() {
+            self.uis.prev_term_sugs = cur_sugs.into_iter().map(|s| s.to_string()).collect();
+        }
+        if self.state.fm_path != self.uis.prev_fm_path {
+            self.uis.prev_fm_path = self.state.fm_path.clone();
+            self.uis.fm_dir_enter_t = 0.0;
+            self.uis.fm_dir_enter_vel = 0.0;
+        }
+        if self.uis.fm_dir_enter_t < 1.0 || self.uis.fm_dir_enter_vel.abs() > 0.002 {
+            spring_step(&mut self.uis.fm_dir_enter_t, &mut self.uis.fm_dir_enter_vel, 1.0, 440.0, 0.85, dt);
         }
 
         let nearest = self.uis.page_pos.round().clamp(0.0, 4.0) as usize;
         for i in 0..5 {
-            step_bool(&mut self.uis.dock_slot_t[i], i == nearest, k_fast);
+            let tgt = if i == nearest { 1.0 } else { 0.0 };
+            spring_step(&mut self.uis.dock_slot_t[i], &mut self.uis.dock_slot_vel[i], tgt, 460.0, 0.68, dt);
         }
+
+        let now_t = self.uis.time;
+        for tr in self.uis.tracks.values_mut() {
+            if tr.rate > 0.0 {
+                let d = tr.target - tr.val;
+                let step = tr.rate * dt;
+                if d.abs() <= step {
+                    tr.val = tr.target;
+                } else {
+                    tr.val += d.signum() * step;
+                }
+                tr.vel = 0.0;
+            } else {
+                spring_step(&mut tr.val, &mut tr.vel, tr.target, tr.stiffness, tr.damping, dt);
+            }
+        }
+        self.uis.tracks.retain(|_, tr| {
+            now_t - tr.touched_at < 4.0 || (tr.val - tr.target).abs() > 0.002 || tr.vel.abs() > 0.004
+        });
 
         step_bool(&mut self.uis.anim_widgets, self.uis.widgets_open, k_spring);
         step_bool(&mut self.uis.anim_conn_details, self.uis.conn_details_open, k_spring);
@@ -275,6 +390,9 @@ impl App {
 
         let lh_target = if self.uis.log_expanded { 230.0 } else { 130.0 };
         self.uis.exploit_log_h += (lh_target - self.uis.exploit_log_h) * k_spring;
+        if (lh_target - self.uis.exploit_log_h).abs() < 0.2 {
+            self.uis.exploit_log_h = lh_target;
+        }
 
         self.uis.anim_cpu += (self.state.cpu_raw - self.uis.anim_cpu) * k_num;
         self.uis.anim_ram_pct += (self.state.ram_pct as f32 - self.uis.anim_ram_pct) * k_num;
@@ -485,9 +603,10 @@ impl App {
         let st = &self.state;
         let page_moving = (self.uis.page_pos - self.uis.page_target as f32).abs() > 0.002 || self.is_dragging_pager();
         let focus = self.uis.focus.is_some();
-        let scroll_fling = self.scroll_vel.abs() >= 10.0 || self.uis.scroll_target.is_some();
-        let hdr_anim = self.uis.hdr_t < 0.999;
+        let scroll_fling = self.scroll_vel.abs() >= 10.0 || self.uis.scroll_target.is_some() || self.uis.term_scroll_target.is_some();
+        let hdr_anim = (self.uis.hdr_t - 1.0).abs() > 0.003 || self.uis.hdr_vel.abs() > 0.005;
         let tab_enter = self.uis.tab_enter_t.iter().enumerate().any(|(i, t)| self.uis.tab_visited[i] && *t < 0.599);
+        let fm_anim = (self.uis.fm_dir_enter_t - 1.0).abs() > 0.003 || self.uis.fm_dir_enter_vel.abs() > 0.005;
         let dock_anim = (self.uis.dock_vis - 0.0).abs() > 0.01 && (self.uis.dock_vis - 1.0).abs() > 0.01;
         let banner_target = if st.banner_active().is_some() { 1.0 } else { 0.0 };
         let banner_anim = (self.uis.banner_t - banner_target).abs() > 0.01
@@ -503,14 +622,25 @@ impl App {
             || (self.uis.time >= self.uis.overlay_shake_t && self.uis.time - self.uis.overlay_shake_t < 0.44);
         let live_pulse = self.uis.time < self.uis.live_pulse_until && st.is_app_foreground;
         let nearest = self.uis.page_pos.round().clamp(0.0, 4.0) as usize;
-        let dock_slots = (0..5).any(|i| (self.uis.dock_slot_t[i] - if i == nearest { 1.0 } else { 0.0 }).abs() > 0.006);
+        let dock_slots = (0..5).any(|i| (self.uis.dock_slot_t[i] - if i == nearest { 1.0 } else { 0.0 }).abs() > 0.006 || self.uis.dock_slot_vel[i].abs() > 0.01);
         let preset_anim = super::screens::controls::PRESETS.iter().enumerate().any(|(i, &c)| {
             let sel = st.led_enabled && st.led_base_color == c;
-            (self.uis.anim_led_preset_t[i] - bool_f(sel)).abs() > 0.006
+            (self.uis.anim_led_preset_t[i] - bool_f(sel)).abs() > 0.006 || self.uis.anim_led_preset_vel[i].abs() > 0.01
         });
+        let sw_anim = (self.uis.boot_sw_t - bool_f(st.boot_ssh)).abs() > 0.005
+            || self.uis.boot_sw_vel.abs() > 0.01
+            || (self.uis.led_sw_t - bool_f(st.led_enabled)).abs() > 0.005
+            || self.uis.led_sw_vel.abs() > 0.01
+            || (self.uis.anim_led_brightness - st.led_brightness).abs() > 0.003
+            || self.uis.anim_led_rgb_vel.iter().any(|v| v.abs() > 0.005);
+        let tracks_anim = self.uis.tracks.values().any(|tr| (tr.val - tr.target).abs() > 0.002 || tr.vel.abs() > 0.004);
+        let term_morph = (self.uis.anim_term_rad - if st.term_expanded { 22.0 } else { 16.0 }).abs() > 0.05
+            || (self.uis.anim_term_hpad - if st.term_expanded { 6.0 } else { 14.0 }).abs() > 0.05
+            || self.uis.anim_term_scroll_btn_vel.abs() > 0.01;
         let expand_anim = self.uis.pull_offset > 0.4
             || self.uis.overscroll_bottom > 0.4
             || self.uis.scroll_blur_norm > 0.01
+            || (self.uis.exploit_log_h - if self.uis.log_expanded { 230.0 } else { 130.0 }).abs() > 0.25
             || (self.uis.anim_widgets - bool_f(self.uis.widgets_open)).abs() > 0.006
             || (self.uis.anim_conn_details - bool_f(self.uis.conn_details_open)).abs() > 0.006
             || (self.uis.anim_unlock_card - bool_f(self.uis.unlock_card_open)).abs() > 0.006
@@ -525,6 +655,10 @@ impl App {
             || (self.uis.anim_term_search - bool_f(self.uis.term_show_search)).abs() > 0.006
             || (self.uis.anim_term_hist - bool_f(self.uis.term_show_history)).abs() > 0.006
             || (self.uis.anim_term_style - bool_f(self.uis.term_show_style)).abs() > 0.006;
+        let ack_anim = self.uis.time < self.uis.copy_ack_until
+            || self.uis.time < self.uis.diag_copy_ack_until
+            || self.uis.time < self.uis.fm_path_ack_until
+            || self.uis.time < self.uis.term_copy_ack_until;
         let active_work = st.verifying
             || st.busy
             || st.refreshing_overview
@@ -537,7 +671,7 @@ impl App {
             || st.led_busy
             || st.active_diag_tool.is_some()
             || st.update_state.is_busy();
-        page_moving || focus || scroll_fling || hdr_anim || tab_enter || dock_anim || banner_anim || seg_anim || ov_anim || press_anim || dock_pulse || dock_slots || preset_anim || expand_anim || shake_anim || live_pulse || active_work
+        page_moving || focus || scroll_fling || hdr_anim || tab_enter || fm_anim || dock_anim || banner_anim || seg_anim || ov_anim || press_anim || dock_pulse || dock_slots || preset_anim || sw_anim || tracks_anim || term_morph || expand_anim || shake_anim || live_pulse || ack_anim || active_work
     }
 
     pub fn has_overlay(&self) -> bool {
@@ -578,6 +712,7 @@ impl App {
         let now = Instant::now();
         self.scroll_vel = 0.0;
         self.uis.scroll_target = None;
+        self.uis.term_scroll_target = None;
         self.ptr = PointerState::new();
         self.ptr.active = true;
         self.ptr.down_x = x;
@@ -587,6 +722,7 @@ impl App {
         self.ptr.push_sample(x, y, now);
         self.ptr.scroll_at_down = self.uis.scroll_off(self.screen_scroll_id());
         self.ptr.term_at_down = self.uis.term_scroll;
+        self.ptr.console_at_down = self.uis.exploit_log_scroll;
         self.ptr.page_base = self.uis.page_pos;
         self.ptr.hit = hit.clone();
         self.uis.press_pos = (x, y);
@@ -655,9 +791,20 @@ impl App {
                 self.ptr.mode = DragMode::None;
             } else if total_dx.abs() > total_dy.abs() * 1.5 && !self.moved_locked() {
                 if !self.has_overlay() && self.uis.focus.is_none() {
-                    self.ptr.mode = DragMode::Pager;
-                    self.blur();
-                    self.ptr.page_base = self.uis.page_pos;
+                    if let Some((&hid, _)) = self
+                        .uis
+                        .horiz_rects
+                        .iter()
+                        .find(|(_, r)| r.contains(self.ptr.down_x, self.ptr.down_y))
+                    {
+                        self.ptr.mode = DragMode::HorizScroll(hid);
+                        self.ptr.horiz_at_down = self.uis.horiz_off(hid);
+                        self.blur();
+                    } else {
+                        self.ptr.mode = DragMode::Pager;
+                        self.blur();
+                        self.ptr.page_base = self.uis.page_pos;
+                    }
                 } else {
                     self.ptr.mode = DragMode::None;
                 }
@@ -676,6 +823,16 @@ impl App {
                         } else {
                             self.ptr.mode = DragMode::Vertical(tid);
                         }
+                    } else if tid == ScrollId::Overview {
+                        if let Some(rect) = self.uis.rects.get("exploit_console").copied() {
+                            if rect.contains(self.ptr.down_x, self.ptr.down_y) && self.uis.exploit_log_max > 1.0 {
+                                self.ptr.mode = DragMode::ConsoleScroll;
+                            } else {
+                                self.ptr.mode = DragMode::Vertical(tid);
+                            }
+                        } else {
+                            self.ptr.mode = DragMode::Vertical(tid);
+                        }
                     } else {
                         self.ptr.mode = DragMode::Vertical(tid);
                     }
@@ -688,6 +845,15 @@ impl App {
         let drag_dy = y - self.ptr.drag_origin_y;
         match self.ptr.mode {
             DragMode::Slider | DragMode::Wheel => self.apply_led_drag(x, y),
+            DragMode::HorizScroll(hid) => {
+                let max = self.uis.horiz_max.get(&hid).copied().unwrap_or(0.0);
+                let next = (self.ptr.horiz_at_down - drag_dx).clamp(0.0, max);
+                self.uis.horiz_scroll.insert(hid, next);
+            }
+            DragMode::ConsoleScroll => {
+                let next = (self.ptr.console_at_down - drag_dy).clamp(0.0, self.uis.exploit_log_max);
+                self.uis.exploit_log_scroll = next;
+            }
             DragMode::Pager => {
                 let vw = self.width.max(1.0);
                 let pos = self.ptr.page_base - drag_dx / vw;
@@ -792,7 +958,7 @@ impl App {
                     0.0
                 };
             }
-            DragMode::Slider | DragMode::Wheel => {}
+            DragMode::Slider | DragMode::Wheel | DragMode::HorizScroll(_) | DragMode::ConsoleScroll => {}
             DragMode::TermScroll => {}
             DragMode::SheetDrag => {
                 if self.uis.sheet_drag_y > 110.0 || vel_y > 420.0 {
@@ -965,8 +1131,17 @@ impl App {
             self.state.term_expanded = false;
             return true;
         }
+        if let Some(prev) = self.uis.tab_history.pop() {
+            let p = prev.min(4);
+            self.uis.last_recorded_tab = p;
+            self.uis.page_target = p;
+            self.uis.screen = p;
+            return true;
+        }
         if self.uis.page_target != 0 {
+            self.uis.last_recorded_tab = 0;
             self.uis.page_target = 0;
+            self.uis.screen = 0;
             return true;
         }
         false
@@ -1061,6 +1236,7 @@ impl App {
                 } else {
                     self.uis.page_target = i;
                     self.uis.screen = i;
+                    self.push_tab_history(i);
                 }
                 self.platform.haptic(HapticKind::Tick);
             }
@@ -1234,7 +1410,7 @@ impl App {
             }
             Action::TermToggleStyle => self.uis.term_show_style = !self.uis.term_show_style,
             Action::TermToggleHistory => self.uis.term_show_history = !self.uis.term_show_history,
-            Action::TermScrollBottom => self.uis.term_scroll = 0.0,
+            Action::TermScrollBottom => self.uis.term_scroll_target = Some(0.0),
             Action::TermToggleFullscreen => {
                 self.state.term_expanded = !self.state.term_expanded;
                 self.blur();
@@ -1645,8 +1821,12 @@ impl App {
             content_bottom,
             dock_hidden,
             scroll_max: std::collections::HashMap::new(),
+            exploit_log_max: self.uis.exploit_log_max,
             layout: std::collections::HashMap::new(),
             rects: std::collections::HashMap::new(),
+            wanted_tracks: Vec::new(),
+            horiz_max: std::collections::HashMap::new(),
+            horiz_rects: std::collections::HashMap::new(),
             width: self.width,
             scale: self.scale,
         };
@@ -1692,18 +1872,52 @@ impl App {
             self.uis.last_layout.insert(id, l);
         }
         self.uis.rects = std::mem::take(&mut ctx.rects);
+        self.uis.exploit_log_max = ctx.exploit_log_max;
+        self.uis.exploit_log_scroll = self.uis.exploit_log_scroll.clamp(0.0, self.uis.exploit_log_max);
+        self.uis.horiz_max = std::mem::take(&mut ctx.horiz_max);
+        self.uis.horiz_rects = std::mem::take(&mut ctx.horiz_rects);
+        for (k, max) in &self.uis.horiz_max {
+            if let Some(v) = self.uis.horiz_scroll.get_mut(k) {
+                *v = (*v).clamp(0.0, *max);
+            }
+        }
 
         ui.fg_mode();
-        self.draw_chrome(&mut ui, content_top, content_bottom, dock_hidden);
+        self.draw_chrome(&mut ui, &mut ctx, content_top, content_bottom, dock_hidden);
         if overlay || self.uis.overlay_t > 0.01 {
             overlays::draw(&mut ui, &self.state, &self.uis, &mut ctx);
+        }
+        let now_t = self.uis.time;
+        for (key, target, init, stiffness, damping, rate) in ctx.wanted_tracks {
+            self.uis
+                .tracks
+                .entry(key)
+                .and_modify(|tr| {
+                    if tr.rate > 0.0 && target <= 0.0 {
+                        tr.val = 0.0;
+                    }
+                    tr.target = target;
+                    tr.stiffness = stiffness;
+                    tr.damping = damping;
+                    tr.rate = rate;
+                    tr.touched_at = now_t;
+                })
+                .or_insert(AnimTrack {
+                    val: init,
+                    vel: 0.0,
+                    target,
+                    stiffness,
+                    damping,
+                    rate,
+                    touched_at: now_t,
+                });
         }
         self.last_hits.clear();
         self.last_hits.extend_from_slice(&ui.hits);
         ui
     }
 
-    fn draw_chrome(&mut self, ui: &mut Ui, _content_top: f32, _content_bottom: f32, dock_hidden: bool) {
+    fn draw_chrome(&mut self, ui: &mut Ui, _ctx: &mut FrameCtx, _content_top: f32, _content_bottom: f32, dock_hidden: bool) {
         let w = self.width;
         let top = self.top_inset;
         let header_h = HEADER_H;
@@ -1715,19 +1929,19 @@ impl App {
         let parallax_y = -(active_scroll * 0.05).min(12.0) * 0.25;
         let hdr_base_y = top + 14.0 + parallax_y;
         let t = self.uis.hdr_t.clamp(0.0, 1.0);
-        let ease = 1.0 - (1.0 - t).powi(3);
-        if ease < 0.98 && self.uis.hdr_prev != self.uis.hdr_screen {
+        let ease = self.uis.hdr_t.clamp(0.0, 1.15);
+        if t < 0.98 && self.uis.hdr_prev != self.uis.hdr_screen {
             let old_title = Screen::from_index(self.uis.hdr_prev).title();
-            let old_sc = 1.0 - 0.04 * ease;
-            let old_y = hdr_base_y - 10.0 * ease;
-            ui.with_xform(16.0, old_y + 12.0, old_sc, 1.0 - ease, |ui| {
+            let old_sc = 1.0 - 0.04 * t;
+            let old_y = hdr_base_y - 10.0 * t;
+            ui.with_xform(16.0, old_y + 12.0, old_sc, 1.0 - t, |ui| {
                 ui.text_sb(old_title, 16.0, old_y, 20.0, INK_PRIMARY);
             });
         }
         let title = Screen::from_index(self.uis.hdr_screen).title();
         let new_sc = 0.94 + 0.06 * ease;
         let new_y = hdr_base_y + 10.0 * (1.0 - ease);
-        ui.with_xform(16.0, new_y + 12.0, new_sc, ease, |ui| {
+        ui.with_xform(16.0, new_y + 12.0, new_sc, t, |ui| {
             ui.text_sb(title, 16.0, new_y, 20.0, INK_PRIMARY);
         });
 
@@ -1850,9 +2064,15 @@ impl App {
                 let mut scale = 0.94 + 0.18 * t;
                 if self.uis.dock_pulse_idx == i {
                     let dt = self.uis.time - self.uis.dock_pulse_t;
-                    if (0.0..0.55).contains(&dt) {
-                        let k = dt / 0.55;
-                        scale *= 1.0 + 0.22 * (1.0 - k) * (k * std::f32::consts::PI * 2.0).sin().abs().max(1.0 - k);
+                    if (0.0..0.46).contains(&dt) {
+                        let pulse = if dt < 0.14 {
+                            let u = dt / 0.14;
+                            1.0 + 0.22 * (1.0 - (1.0 - u) * (1.0 - u))
+                        } else {
+                            let u = ((dt - 0.14) / 0.32).clamp(0.0, 1.0);
+                            1.0 + 0.22 * (1.0 - u) * (1.0 - u) * (u * 3.8).cos()
+                        };
+                        scale *= pulse;
                     }
                 }
                 let isz = 23.0 * scale.max(0.6);
@@ -2039,6 +2259,113 @@ mod tests {
             app.advance(0.016);
         }
         assert_eq!(app.uis.overscroll_bottom, 0.0);
+    }
+
+    #[test]
+    fn device_expand_animates_smoothly_and_settles() {
+        let mut app = make_app();
+        let mac = "aa:bb:cc:dd:ee:ff".to_string();
+        app.state.devices.push(crate::models::DeviceInfo {
+            name: "phone".into(),
+            ip: "192.168.31.50".into(),
+            mac: mac.clone(),
+            blocked: false,
+            expiry_epoch: 0,
+        });
+        app.uis.screen = 2;
+        app.uis.page_target = 2;
+        app.uis.page_pos = 2.0;
+        app.uis.anim_dev_count = 1.0;
+        for _ in 0..90 {
+            app.advance(0.016);
+        }
+        let _ = app.build_scene();
+        let key = format!("dev:{mac}");
+        assert_eq!(app.uis.track_val(&key, 9.0), 0.0);
+
+        app.dispatch(Action::DeviceExpand(mac.clone()));
+        app.advance(0.016);
+        let _ = app.build_scene();
+        app.advance(0.032);
+        let mid = app.uis.track_val(&key, 0.0);
+        assert!(mid > 0.05 && mid < 0.99, "mid was {mid}");
+        assert!(app.is_animating());
+
+        for _ in 0..120 {
+            app.advance(0.016);
+            let _ = app.build_scene();
+        }
+        let settled = app.uis.track_val(&key, 0.0);
+        assert!((settled - 1.0).abs() < 0.005, "settled was {settled}");
+        assert!(!app.is_animating());
+    }
+
+    #[test]
+    fn overlay_exit_retains_snapshot_until_collapsed() {
+        let mut app = make_app();
+        app.dispatch(Action::OpenBlockIp);
+        for _ in 0..60 {
+            app.advance(0.016);
+            let _ = app.build_scene();
+        }
+        assert!(app.uis.overlay_t > 0.95);
+        assert!(app.uis.last_overlay.is_some());
+
+        app.dispatch(Action::DismissOverlay);
+        app.advance(0.016);
+        let ui = app.build_scene();
+        assert!(!app.state.show_block_dialog);
+        assert!(app.uis.overlay_t > 0.05);
+        assert!(app.uis.last_overlay.is_some());
+        assert!(ui.fg.len() > 12);
+
+        for _ in 0..80 {
+            app.advance(0.016);
+            let _ = app.build_scene();
+        }
+        assert!(app.uis.overlay_t < 0.01);
+        assert!(app.uis.last_overlay.is_none());
+    }
+
+    #[test]
+    fn tab_history_back_pops_previous_tab() {
+        let mut app = make_app();
+        app.dispatch(Action::DockTap(2));
+        app.dispatch(Action::DockTap(3));
+        assert!(app.handle_back());
+        assert_eq!(app.uis.page_target, 2);
+        assert!(app.handle_back());
+        assert_eq!(app.uis.page_target, 0);
+        assert!(!app.handle_back());
+    }
+
+    #[test]
+    fn terminal_suggestions_and_dir_transition_animate_and_settle() {
+        let mut app = make_app();
+        app.uis.screen = 1;
+        app.uis.page_target = 1;
+        app.uis.page_pos = 1.0;
+        let _ = app.build_scene();
+        app.state.term_cmd = "log".to_string();
+        for _ in 0..4 {
+            app.advance(0.016);
+            let _ = app.build_scene();
+        }
+        assert!(!app.uis.prev_term_sugs.is_empty());
+        let st = app.uis.track_val("term_sug", 0.0);
+        assert!(st > 0.05);
+        app.state.term_cmd.clear();
+        app.advance(0.016);
+        let _ = app.build_scene();
+        assert!(!app.uis.prev_term_sugs.is_empty());
+
+        app.state.fm_path = "/etc".to_string();
+        app.advance(0.016);
+        assert!(app.uis.fm_dir_enter_t < 0.9 && app.uis.fm_dir_enter_t > 0.0);
+        for _ in 0..100 {
+            app.advance(0.016);
+        }
+        assert!((app.uis.fm_dir_enter_t - 1.0).abs() < 0.005);
     }
 }
 

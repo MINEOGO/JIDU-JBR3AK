@@ -1,5 +1,6 @@
 use super::action::FieldId;
 use super::draw::Rect;
+use crate::models::{DeviceInfo, FileEntry, UpdateState};
 use std::collections::{HashMap, HashSet};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -11,6 +12,33 @@ pub enum ScrollId {
     Controls,
     Overlay,
     Editor,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct AnimTrack {
+    pub val: f32,
+    pub vel: f32,
+    pub target: f32,
+    pub stiffness: f32,
+    pub damping: f32,
+    pub rate: f32,
+    pub touched_at: f32,
+}
+
+#[derive(Clone, Debug)]
+pub enum OverlaySnap {
+    SshPass,
+    Speed(DeviceInfo),
+    Detail(DeviceInfo),
+    Block,
+    Forward,
+    Redirect,
+    DeleteRule(bool, String),
+    Editor(String, String),
+    Props(FileEntry),
+    Reboot,
+    RootPw,
+    Update(UpdateState),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -77,9 +105,13 @@ pub struct UiState {
     pub hdr_screen: usize,
     pub hdr_prev: usize,
     pub hdr_t: f32,
+    pub hdr_vel: f32,
+    pub tab_history: Vec<usize>,
+    pub last_recorded_tab: usize,
     pub tab_visited: [bool; 5],
     pub tab_enter_t: [f32; 5],
     pub banner_t: f32,
+    pub banner_vel: f32,
     pub banner_check_t: f32,
     pub last_banner_text: String,
     pub last_banner_color: u32,
@@ -87,7 +119,37 @@ pub struct UiState {
     pub seg_range_pos: f32,
     pub seg_net_pos: f32,
     pub boot_sw_t: f32,
+    pub boot_sw_vel: f32,
     pub led_sw_t: f32,
+    pub led_sw_vel: f32,
+    pub anim_led_preset_vel: [f32; 7],
+    pub dock_slot_vel: [f32; 5],
+    pub anim_led_rgb: [f32; 3],
+    pub anim_led_rgb_vel: [f32; 3],
+    pub anim_led_brightness: f32,
+    pub anim_exploit_prog: f32,
+    pub anim_exploit_prog_vel: f32,
+    pub anim_dl_prog: f32,
+    pub anim_dl_prog_vel: f32,
+    pub anim_term_rad: f32,
+    pub anim_term_rad_vel: f32,
+    pub anim_term_hpad: f32,
+    pub anim_term_hpad_vel: f32,
+    pub anim_term_scroll_btn: f32,
+    pub anim_term_scroll_btn_vel: f32,
+    pub term_scroll_target: Option<f32>,
+    pub exploit_log_scroll: f32,
+    pub exploit_log_max: f32,
+    pub prev_logs_len: usize,
+    pub prev_term_sugs: Vec<String>,
+    pub prev_fm_path: String,
+    pub fm_dir_enter_t: f32,
+    pub fm_dir_enter_vel: f32,
+    pub last_overlay: Option<OverlaySnap>,
+    pub tracks: HashMap<String, AnimTrack>,
+    pub horiz_scroll: HashMap<&'static str, f32>,
+    pub horiz_max: HashMap<&'static str, f32>,
+    pub horiz_rects: HashMap<&'static str, Rect>,
     pub anim_cpu: f32,
     pub anim_ram_pct: f32,
     pub anim_dl_kb: f32,
@@ -207,9 +269,13 @@ impl UiState {
             hdr_screen: 0,
             hdr_prev: 0,
             hdr_t: 1.0,
+            hdr_vel: 0.0,
+            tab_history: Vec::new(),
+            last_recorded_tab: 0,
             tab_visited: [true, false, false, false, false],
             tab_enter_t: [0.0, 0.0, 0.0, 0.0, 0.0],
             banner_t: 0.0,
+            banner_vel: 0.0,
             banner_check_t: 0.0,
             last_banner_text: String::new(),
             last_banner_color: 0xFF22C55E,
@@ -217,7 +283,37 @@ impl UiState {
             seg_range_pos: 0.0,
             seg_net_pos: 0.0,
             boot_sw_t: 0.0,
+            boot_sw_vel: 0.0,
             led_sw_t: 0.0,
+            led_sw_vel: 0.0,
+            anim_led_preset_vel: [0.0; 7],
+            dock_slot_vel: [0.0; 5],
+            anim_led_rgb: [0.0, 229.0 / 255.0, 1.0],
+            anim_led_rgb_vel: [0.0; 3],
+            anim_led_brightness: 1.0,
+            anim_exploit_prog: 0.0,
+            anim_exploit_prog_vel: 0.0,
+            anim_dl_prog: 0.0,
+            anim_dl_prog_vel: 0.0,
+            anim_term_rad: 16.0,
+            anim_term_rad_vel: 0.0,
+            anim_term_hpad: 14.0,
+            anim_term_hpad_vel: 0.0,
+            anim_term_scroll_btn: 0.0,
+            anim_term_scroll_btn_vel: 0.0,
+            term_scroll_target: None,
+            exploit_log_scroll: 0.0,
+            exploit_log_max: 0.0,
+            prev_logs_len: 0,
+            prev_term_sugs: Vec::new(),
+            prev_fm_path: "/".to_string(),
+            fm_dir_enter_t: 1.0,
+            fm_dir_enter_vel: 0.0,
+            last_overlay: None,
+            tracks: HashMap::new(),
+            horiz_scroll: HashMap::new(),
+            horiz_max: HashMap::new(),
+            horiz_rects: HashMap::new(),
             anim_cpu: 0.0,
             anim_ram_pct: 0.0,
             anim_dl_kb: 0.0,
@@ -296,6 +392,21 @@ impl UiState {
         if *cur < 0.0 {
             *cur = 0.0;
         }
+    }
+
+    pub fn horiz_off(&self, id: &'static str) -> f32 {
+        self.horiz_scroll.get(&id).copied().unwrap_or(0.0)
+    }
+
+    pub fn track_val(&self, key: &str, fallback: f32) -> f32 {
+        self.tracks.get(key).map(|t| t.val).unwrap_or(fallback)
+    }
+
+    pub fn led_preview_color(&self) -> u32 {
+        let r = (self.anim_led_rgb[0].clamp(0.0, 1.0) * 255.0).round() as u32;
+        let g = (self.anim_led_rgb[1].clamp(0.0, 1.0) * 255.0).round() as u32;
+        let b = (self.anim_led_rgb[2].clamp(0.0, 1.0) * 255.0).round() as u32;
+        0xFF00_0000 | (r << 16) | (g << 8) | b
     }
 
     pub fn is_open(&self, id: FieldId) -> bool {
@@ -380,13 +491,58 @@ pub struct FrameCtx {
     pub content_bottom: f32,
     pub dock_hidden: bool,
     pub scroll_max: HashMap<ScrollId, f32>,
+    pub exploit_log_max: f32,
     pub layout: HashMap<ScrollId, LayoutInfo>,
     pub rects: HashMap<&'static str, Rect>,
+    pub wanted_tracks: Vec<(String, f32, f32, f32, f32, f32)>,
+    pub horiz_max: HashMap<&'static str, f32>,
+    pub horiz_rects: HashMap<&'static str, Rect>,
     pub width: f32,
     pub scale: f32,
 }
 
 impl FrameCtx {
+    pub fn anim(&mut self, uis: &UiState, key: impl Into<String>, target: bool) -> f32 {
+        let k = key.into();
+        let tgt = if target { 1.0 } else { 0.0 };
+        let val = uis.tracks.get(&k).map(|t| t.val).unwrap_or(tgt);
+        self.wanted_tracks.push((k, tgt, val, 440.0, 0.85, 0.0));
+        val
+    }
+
+    pub fn anim_spring(&mut self, uis: &UiState, key: impl Into<String>, target: f32, init: f32, stiffness: f32, damping: f32) -> f32 {
+        let k = key.into();
+        let val = uis.tracks.get(&k).map(|t| t.val).unwrap_or(init);
+        self.wanted_tracks.push((k, target, init, stiffness, damping, 0.0));
+        val
+    }
+
+    pub fn anim_rate(&mut self, uis: &UiState, key: impl Into<String>, target: f32, init: f32, rate: f32) -> f32 {
+        let k = key.into();
+        let val = uis.tracks.get(&k).map(|t| t.val).unwrap_or(init);
+        self.wanted_tracks.push((k, target, init, 0.0, 0.0, rate));
+        val
+    }
+
+    pub fn check_progress(&mut self, uis: &UiState, key: impl Into<String>, active: bool) -> f32 {
+        let k = key.into();
+        if !active {
+            self.wanted_tracks.push((k, 0.0, 0.0, 0.0, 0.0, 100.0));
+            return 0.0;
+        }
+        let val = uis.tracks.get(&k).map(|t| t.val).unwrap_or(0.0);
+        self.wanted_tracks.push((k, 1.0, 0.0, 0.0, 0.0, 1.0 / 0.30));
+        val.clamp(0.0, 1.0)
+    }
+
+    pub fn record_horiz(&mut self, id: &'static str, rect: Rect, content_w: f32) {
+        let max = (content_w - rect.w).max(0.0);
+        self.horiz_max.insert(id, max);
+        if max > 1.0 {
+            self.horiz_rects.insert(id, rect);
+        }
+    }
+
     pub fn record_scroll(&mut self, id: ScrollId, content_h: f32, view_h: f32) {
         let max = (content_h - view_h).max(0.0);
         self.scroll_max.insert(id, max);

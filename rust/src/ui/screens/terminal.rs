@@ -3,7 +3,7 @@ use super::super::draw::*;
 use super::super::icons::{self, Icon};
 use super::super::state::{shake_offset, FrameCtx, ScrollId, UiState};
 use super::super::widgets;
-use super::{shimmer, PAD};
+use super::shimmer;
 use crate::app::AppState;
 
 pub const QUICK: [&str; 7] = [
@@ -38,8 +38,22 @@ const KNOWN_CMDS: [&str; 16] = [
 const THEME_NAMES: [&str; 3] = ["Mint", "Blue", "Amber"];
 pub const THEME_TEXT: [u32; 3] = [0xFFA7F3D0, 0xFFBAE6FD, 0xFFFDE68A];
 
+pub fn matching_suggestions(query: &str) -> Vec<&'static str> {
+    let q = query.trim();
+    if q.is_empty() {
+        return Vec::new();
+    }
+    let ql = q.to_lowercase();
+    KNOWN_CMDS
+        .iter()
+        .copied()
+        .filter(|c| c.to_lowercase().contains(&ql))
+        .take(5)
+        .collect()
+}
+
 pub fn draw(ui: &mut Ui, st: &AppState, uis: &UiState, ctx: &mut FrameCtx) {
-    let hpad = if st.term_expanded { 6.0 } else { PAD };
+    let hpad = uis.anim_term_hpad;
     let vp = Rect::new(0.0, ctx.content_top, ui.vw, (ctx.content_bottom - ctx.content_top).max(1.0));
     ui.with_clip(vp, |ui| {
         let x = hpad;
@@ -114,26 +128,32 @@ pub fn draw(ui: &mut Ui, st: &AppState, uis: &UiState, ctx: &mut FrameCtx) {
                     ui.rect(hr, 12.0, SURFACE1);
                     ui.stroke(hr, 12.0, BORDER_HAIR, 0.8);
                     ui.text_sb("Recent Commands", hr.x + 10.0, hr.y + 7.0, 11.0, INK_MUTED);
-                    ui.with_clip(Rect::new(hr.x + 8.0, hr.y + 23.0, hr.w - 16.0, 38.0), |ui| {
-                        let mut hx = hr.x + 8.0;
+                    let hist_clip = Rect::new(hr.x + 8.0, hr.y + 23.0, hr.w - 16.0, 38.0);
+                    let mut total_hw = 0.0f32;
+                    for cmd in &st.term_history {
+                        total_hw += widgets::jidu_pill_width(cmd, false).min(180.0) + 6.0;
+                    }
+                    ctx.record_horiz("term_hist", hist_clip, total_hw);
+                    let hoff = uis.horiz_off("term_hist");
+                    ui.with_clip(hist_clip, |ui| {
+                        let mut hx = hist_clip.x - hoff;
                         for (i, cmd) in st.term_history.iter().enumerate() {
                             let pw = widgets::jidu_pill_width(cmd, false).min(180.0);
-                            if hx > hr.right() - 8.0 {
-                                break;
+                            if hx + pw >= hist_clip.x - 4.0 && hx <= hist_clip.right() + 4.0 {
+                                widgets::jidu_pill_rect(
+                                    ui,
+                                    uis,
+                                    Rect::new(hx, hist_clip.y, pw, 36.0),
+                                    cmd,
+                                    None,
+                                    FIBER_BLUE,
+                                    false,
+                                    false,
+                                    false,
+                                    true,
+                                    Action::TermHistory(i),
+                                );
                             }
-                            widgets::jidu_pill_rect(
-                                ui,
-                                uis,
-                                Rect::new(hx, hr.y + 23.0, pw, 36.0),
-                                cmd,
-                                None,
-                                FIBER_BLUE,
-                                false,
-                                false,
-                                false,
-                                true,
-                                Action::TermHistory(i),
-                            );
                             hx += pw + 6.0;
                         }
                     });
@@ -142,75 +162,85 @@ pub fn draw(ui: &mut Ui, st: &AppState, uis: &UiState, ctx: &mut FrameCtx) {
             top_y += h;
         }
 
-        let q = st.term_cmd.trim();
-        let sugs: Vec<&str> = if q.is_empty() {
-            Vec::new()
-        } else {
-            let ql = q.to_lowercase();
-            KNOWN_CMDS
-                .iter()
-                .copied()
-                .filter(|c| c.to_lowercase().contains(&ql))
-                .take(5)
-                .collect()
-        };
-
+        let sugs = matching_suggestions(&st.term_cmd);
+        let sug_t = ctx.anim(uis, "term_sug", !sugs.is_empty()).clamp(0.0, 1.0);
         let input_h = 44.0;
         let quick_h = 36.0;
-        let sug_h = if sugs.is_empty() { 0.0 } else { 44.0 };
+        let sug_h = 44.0 * sug_t;
         let bottom_block = input_h + 8.0 + quick_h + sug_h + 6.0;
         let console_h = (vp.bottom() - top_y - bottom_block - 8.0).max(120.0);
         let con = Rect::new(x, top_y, w, console_h);
         draw_console(ui, st, uis, ctx, con);
 
         let mut by = con.bottom() + 8.0;
-        if !sugs.is_empty() {
-            ui.with_clip(Rect::new(x, by, w, 36.0), |ui| {
-                let mut sx = x;
-                for s in &sugs {
-                    let pw = widgets::jidu_pill_width(s, false);
-                    if sx > x + w {
-                        break;
-                    }
+        if sug_t > 0.01 {
+            let show_owned: Vec<String> = if sugs.is_empty() {
+                uis.prev_term_sugs.clone()
+            } else {
+                sugs.iter().map(|s| (*s).to_string()).collect()
+            };
+            if !show_owned.is_empty() {
+                let sug_clip = Rect::new(x, by, w, 36.0 * sug_t);
+                let mut total_sw = 0.0f32;
+                for s in &show_owned {
+                    total_sw += widgets::jidu_pill_width(s, false) + 6.0;
+                }
+                ctx.record_horiz("term_sugs", Rect::new(x, by, w, 36.0), total_sw);
+                let soff = uis.horiz_off("term_sugs");
+                ui.with_clip(sug_clip, |ui| {
+                    ui.with_alpha(sug_t, |ui| {
+                        let mut sx = x - soff;
+                        for s in &show_owned {
+                            let pw = widgets::jidu_pill_width(s, false);
+                            if sx + pw >= x - 4.0 && sx <= x + w + 4.0 {
+                                widgets::jidu_pill_rect(
+                                    ui,
+                                    uis,
+                                    Rect::new(sx, by, pw, 36.0),
+                                    s,
+                                    None,
+                                    SIGNAL_CYAN,
+                                    true,
+                                    false,
+                                    false,
+                                    true,
+                                    Action::TermPickSuggestion(s.clone()),
+                                );
+                            }
+                            sx += pw + 6.0;
+                        }
+                    });
+                });
+            }
+            by += sug_h;
+        }
+
+        let quick_clip = Rect::new(x, by, w, 36.0);
+        let mut total_qw = 0.0f32;
+        for c in QUICK {
+            total_qw += widgets::jidu_pill_width(c, false) + 6.0;
+        }
+        ctx.record_horiz("term_quick", quick_clip, total_qw);
+        let qoff = uis.horiz_off("term_quick");
+        ui.with_clip(quick_clip, |ui| {
+            let mut qx = x - qoff;
+            for (i, c) in QUICK.iter().enumerate() {
+                let pw = widgets::jidu_pill_width(c, false);
+                if qx + pw >= x - 4.0 && qx <= x + w + 4.0 {
                     widgets::jidu_pill_rect(
                         ui,
                         uis,
-                        Rect::new(sx, by, pw, 36.0),
-                        s,
+                        Rect::new(qx, by, pw, 36.0),
+                        c,
                         None,
                         SIGNAL_CYAN,
-                        true,
                         false,
                         false,
-                        true,
-                        Action::TermPickSuggestion((*s).to_string()),
+                        false,
+                        !st.term_running,
+                        Action::TermQuick(i),
                     );
-                    sx += pw + 6.0;
                 }
-            });
-            by += 44.0;
-        }
-
-        ui.with_clip(Rect::new(x, by, w, 36.0), |ui| {
-            let mut qx = x;
-            for (i, c) in QUICK.iter().enumerate() {
-                let pw = widgets::jidu_pill_width(c, false);
-                if qx > x + w {
-                    break;
-                }
-                widgets::jidu_pill_rect(
-                    ui,
-                    uis,
-                    Rect::new(qx, by, pw, 36.0),
-                    c,
-                    None,
-                    SIGNAL_CYAN,
-                    false,
-                    false,
-                    false,
-                    !st.term_running,
-                    Action::TermQuick(i),
-                );
                 qx += pw + 6.0;
             }
         });
@@ -218,7 +248,7 @@ pub fn draw(ui: &mut Ui, st: &AppState, uis: &UiState, ctx: &mut FrameCtx) {
 
         let shake = shake_offset(ctx.time, uis.term_shake_t);
         let run_w = 100.0;
-        widgets::jidu_field(
+        widgets::jidu_field_ex(
             ui,
             uis,
             Rect::new(x + shake, by, w - run_w - 8.0, 44.0),
@@ -227,6 +257,8 @@ pub fn draw(ui: &mut Ui, st: &AppState, uis: &UiState, ctx: &mut FrameCtx) {
             FieldId::TermCmd,
             false,
             false,
+            shake.abs() > 0.1,
+            true,
         );
         widgets::jidu_primary_button(
             ui,
@@ -246,7 +278,7 @@ fn draw_console(ui: &mut Ui, st: &AppState, uis: &UiState, ctx: &mut FrameCtx, c
     let theme = st.term_theme_idx.min(2);
     let accent_text = THEME_TEXT[theme];
     let fs = st.term_font_size_sp.clamp(10, 16) as f32;
-    let rad = if st.term_expanded { 22.0 } else { 16.0 };
+    let rad = uis.anim_term_rad;
     ui.rect(con, rad, CONSOLE);
     ui.stroke(con, rad, BORDER_HAIR, 0.9);
 
@@ -291,16 +323,20 @@ fn draw_console(ui: &mut Ui, st: &AppState, uis: &UiState, ctx: &mut FrameCtx, c
     bx += 40.0;
     widgets::jidu_icon_button(ui, uis, bx, by, if st.term_expanded { Icon::Shrink } else { Icon::Expand }, INK_MUTED, false, false, true, Action::TermToggleFullscreen);
     bx += 40.0;
-    widgets::jidu_icon_button(ui, uis, bx, by, Icon::Copy, INK_MUTED, false, copied, true, Action::TermCopy);
+    let copy_chk = ctx.check_progress(uis, "term_copy", copied);
+    widgets::jidu_icon_button_p(ui, uis, bx, by, Icon::Copy, INK_MUTED, false, copied, copy_chk, true, Action::TermCopy);
     bx += 40.0;
     widgets::jidu_icon_button(ui, uis, bx, by, Icon::Save, INK_MUTED, false, false, true, Action::TermSave);
     bx += 40.0;
     widgets::jidu_icon_button(ui, uis, bx, by, Icon::ClearAll, INK_MUTED, false, false, true, Action::TermClear);
 
+    let run_t = ctx.anim(uis, "term_run", running).clamp(0.0, 1.0);
     let mut body_top = header.bottom();
-    if running {
-        shimmer(ui, Rect::new(con.x, body_top, con.w, 2.5), ctx.time * 1.4);
-        body_top += 3.0;
+    if run_t > 0.01 {
+        ui.with_alpha(run_t, |ui| {
+            shimmer(ui, Rect::new(con.x, body_top, con.w, 2.5 * run_t), ctx.time * 1.4);
+        });
+        body_top += 3.0 * run_t;
     }
     let body = Rect::new(con.x, body_top, con.w, (con.bottom() - body_top).max(10.0));
     let box_r = body.inset(12.0, 10.0);
@@ -328,19 +364,24 @@ fn draw_console(ui: &mut Ui, st: &AppState, uis: &UiState, ctx: &mut FrameCtx, c
         }
     });
     ctx.rects.insert("term_console", box_r);
-    if max_scroll > 36.0 && scroll_from_bottom > 24.0 {
-        widgets::jidu_icon_button(
-            ui,
-            uis,
-            con.right() - 48.0,
-            con.bottom() - 48.0,
-            Icon::KeyboardArrowDown,
-            FIBER_BLUE,
-            false,
-            false,
-            true,
-            Action::TermScrollBottom,
-        );
+    let sbt = uis.anim_term_scroll_btn.clamp(0.0, 1.2);
+    if sbt > 0.01 {
+        let sbx = con.right() - 48.0;
+        let sby = con.bottom() - 48.0;
+        ui.with_xform(sbx + 18.0, sby + 18.0, 0.72 + 0.28 * sbt, sbt.clamp(0.0, 1.0), |ui| {
+            widgets::jidu_icon_button(
+                ui,
+                uis,
+                sbx,
+                sby,
+                Icon::KeyboardArrowDown,
+                FIBER_BLUE,
+                false,
+                false,
+                true,
+                Action::TermScrollBottom,
+            );
+        });
     }
 }
 

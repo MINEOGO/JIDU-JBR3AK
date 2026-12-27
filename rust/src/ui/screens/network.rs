@@ -49,20 +49,23 @@ fn devices_tab(ui: &mut Ui, st: &AppState, uis: &UiState, ctx: &mut FrameCtx, vp
     let gap = 12.0;
     let cw = w - pad * 2.0;
     let filtered = filter_devices(&st.devices, &st.device_query, st.device_sort_idx, st.device_filter_blocked);
+    let mut dev_ts = Vec::with_capacity(filtered.len());
+    let mut total_dev_h = 0.0f32;
+    for (idx, d) in filtered.iter().enumerate() {
+        if idx > 0 {
+            total_dev_h += gap;
+        }
+        let exp = uis.expanded_devices.contains(&d.mac);
+        let exp_t = ctx.anim(uis, format!("dev:{}", d.mac), exp).clamp(0.0, 1.0);
+        dev_ts.push(exp_t);
+        total_dev_h += 64.0 + 70.0 * exp_t;
+    }
     let list_h = if st.loading_devices && st.devices.is_empty() {
         56.0 + 12.0 + 56.0
     } else if filtered.is_empty() {
         186.0
     } else {
-        let mut h = 0.0f32;
-        for (idx, d) in filtered.iter().enumerate() {
-            if idx > 0 {
-                h += gap;
-            }
-            let exp = uis.expanded_devices.contains(&d.mac);
-            h += if exp { 134.0 } else { 64.0 };
-        }
-        h
+        total_dev_h
     };
     let card_h = pad + 36.0 + gap + 44.0 + gap + 36.0 + gap + list_h + pad;
 
@@ -81,21 +84,29 @@ fn devices_tab(ui: &mut Ui, st: &AppState, uis: &UiState, ctx: &mut FrameCtx, vp
 
         let sorts = ["Name", "IP", "Status"];
         let sort_lbl = format!("Sort: {}", sorts[st.device_sort_idx.min(2)]);
-        let sw = widgets::jidu_pill_button(ui, uis, cx, cy, &sort_lbl, Some(Icon::Sort), FIBER_BLUE, false, false, false, true, Action::DevicesSort(st.device_sort_idx + 1));
-        widgets::jidu_pill_button(
-            ui,
-            uis,
-            cx + sw + 6.0,
-            cy,
-            "Blocked Only",
-            Some(Icon::Block),
-            if st.device_filter_blocked { SYSTEM_RED } else { INK_MUTED },
-            st.device_filter_blocked,
-            false,
-            false,
-            true,
-            Action::ToggleBlockedOnly,
-        );
+        let sw_est = widgets::jidu_pill_width(&sort_lbl, true);
+        let bw_est = widgets::jidu_pill_width("Blocked Only", true);
+        let pills_clip = Rect::new(cx, cy, cw, 36.0);
+        ctx.record_horiz("net_pills", pills_clip, sw_est + 6.0 + bw_est);
+        let poff = uis.horiz_off("net_pills");
+        ui.with_clip(pills_clip, |ui| {
+            let px = cx - poff;
+            let sw = widgets::jidu_pill_button(ui, uis, px, cy, &sort_lbl, Some(Icon::Sort), FIBER_BLUE, false, false, false, true, Action::DevicesSort(st.device_sort_idx + 1));
+            widgets::jidu_pill_button(
+                ui,
+                uis,
+                px + sw + 6.0,
+                cy,
+                "Blocked Only",
+                Some(Icon::Block),
+                if st.device_filter_blocked { SYSTEM_RED } else { INK_MUTED },
+                st.device_filter_blocked,
+                false,
+                false,
+                true,
+                Action::ToggleBlockedOnly,
+            );
+        });
         cy += 36.0 + gap;
 
         if st.loading_devices && st.devices.is_empty() {
@@ -116,15 +127,15 @@ fn devices_tab(ui: &mut Ui, st: &AppState, uis: &UiState, ctx: &mut FrameCtx, vp
             if idx > 0 {
                 cy += gap;
             }
-            let exp = uis.expanded_devices.contains(&d.mac);
-            let row_h = if exp { 134.0 } else { 64.0 };
+            let exp_t = dev_ts[idx];
+            let row_h = 64.0 + 70.0 * exp_t;
             let r = Rect::new(cx, cy, cw, row_h);
             if r.bottom() - off >= vp.y - 24.0 && r.y - off <= vp.bottom() + 24.0 {
-            widgets::interactive_row_card(
+            widgets::interactive_row_card_t(
                 ui,
                 uis,
                 r,
-                exp,
+                exp_t,
                 FIBER_BLUE,
                 SURFACE2,
                 Action::DeviceExpand(d.mac.clone()),
@@ -149,53 +160,58 @@ fn devices_tab(ui: &mut Ui, st: &AppState, uis: &UiState, ctx: &mut FrameCtx, vp
                     ui.ellipsized_w(&format!("{} • {}", d.ip, d.mac), ir.x + 44.0, ir.y + 21.0, ir.w - 44.0 - bw - 8.0, 11.0, INK_MUTED, 0, true);
                     widgets::jidu_status_badge(ui, ir.right() - bw, ir.y + 9.0, b_lbl, b_col, !d.blocked, ctx.time);
 
-                    if exp {
+                    if exp_t > 0.01 {
                         let dy = ir.y + 48.0;
-                        ui.rect(Rect::new(ir.x, dy, ir.w, 0.7), 0.0, BORDER_HAIR);
-                        let hist = st.device_history.get(&d.mac).map(|s| s.as_str()).unwrap_or("Active DHCP lease");
-                        ui.ellipsized(hist, ir.x, dy + 8.0, ir.w, 11.0, INK_MUTED);
-                        let by = dy + 29.0;
-                        let bg = 6.0;
-                        let pw = (ir.w - bg * 2.0) / 3.0;
-                        widgets::jidu_pill_rect(
-                            ui,
-                            uis,
-                            Rect::new(ir.x, by, pw, 36.0),
-                            if d.blocked { "Unblock" } else { "Block" },
-                            Some(Icon::Block),
-                            if d.blocked { FIBER_BLUE } else { SYSTEM_RED },
-                            true,
-                            false,
-                            false,
-                            true,
-                            Action::DeviceBlock(d.mac.clone()),
-                        );
-                        widgets::jidu_pill_rect(
-                            ui,
-                            uis,
-                            Rect::new(ir.x + pw + bg, by, pw, 36.0),
-                            "Limit",
-                            Some(Icon::Gauge),
-                            WARM_AMBER,
-                            false,
-                            false,
-                            false,
-                            true,
-                            Action::DeviceLimit(d.mac.clone()),
-                        );
-                        widgets::jidu_pill_rect(
-                            ui,
-                            uis,
-                            Rect::new(ir.x + (pw + bg) * 2.0, by, pw, 36.0),
-                            "Details",
-                            Some(Icon::Info),
-                            SIGNAL_CYAN,
-                            false,
-                            false,
-                            false,
-                            true,
-                            Action::DeviceDetails(d.mac.clone()),
-                        );
+                        let ext_h = (ir.bottom() - dy).max(0.0);
+                        ui.with_clip(Rect::new(ir.x, dy, ir.w, ext_h), |ui| {
+                            ui.with_alpha(exp_t, |ui| {
+                                ui.rect(Rect::new(ir.x, dy, ir.w, 0.7), 0.0, BORDER_HAIR);
+                                let hist = st.device_history.get(&d.mac).map(|s| s.as_str()).unwrap_or("Active DHCP lease");
+                                ui.ellipsized(hist, ir.x, dy + 8.0, ir.w, 11.0, INK_MUTED);
+                                let by = dy + 29.0;
+                                let bg = 6.0;
+                                let pw = (ir.w - bg * 2.0) / 3.0;
+                                widgets::jidu_pill_rect(
+                                    ui,
+                                    uis,
+                                    Rect::new(ir.x, by, pw, 36.0),
+                                    if d.blocked { "Unblock" } else { "Block" },
+                                    Some(Icon::Block),
+                                    if d.blocked { FIBER_BLUE } else { SYSTEM_RED },
+                                    true,
+                                    false,
+                                    false,
+                                    true,
+                                    Action::DeviceBlock(d.mac.clone()),
+                                );
+                                widgets::jidu_pill_rect(
+                                    ui,
+                                    uis,
+                                    Rect::new(ir.x + pw + bg, by, pw, 36.0),
+                                    "Limit",
+                                    Some(Icon::Gauge),
+                                    WARM_AMBER,
+                                    false,
+                                    false,
+                                    false,
+                                    true,
+                                    Action::DeviceLimit(d.mac.clone()),
+                                );
+                                widgets::jidu_pill_rect(
+                                    ui,
+                                    uis,
+                                    Rect::new(ir.x + (pw + bg) * 2.0, by, pw, 36.0),
+                                    "Details",
+                                    Some(Icon::Info),
+                                    SIGNAL_CYAN,
+                                    false,
+                                    false,
+                                    false,
+                                    true,
+                                    Action::DeviceDetails(d.mac.clone()),
+                                );
+                            });
+                        });
                     }
                 },
             );
@@ -215,31 +231,36 @@ fn firewall_tab(ui: &mut Ui, st: &AppState, uis: &UiState, ctx: &mut FrameCtx, v
     let tip_t = uis.anim_https_tip.clamp(0.0, 1.0);
     let tip_txt = "HTTPS (443) redirects trigger a browser TLS warning unless the destination serves a trusted certificate.";
     let tip_h = (wrap_text(tip_txt, 11.0, cw - 20.0).len() as f32 * 15.0 + 20.0 + gap) * tip_t;
-    let err_h = if let Some(err) = &st.fw_error {
+    let err_t = ctx.anim(uis, "err_fw", st.fw_error.is_some()).clamp(0.0, 1.0);
+    let err_raw_h = if let Some(err) = &st.fw_error {
         let tw = cw - 38.0 - 88.0;
         let lines = wrap_text(err, 12.0, tw.max(60.0)).len();
         (lines as f32 * 16.0 + 20.0).max(46.0) + gap
     } else {
         0.0
     };
+    let err_h = err_raw_h * err_t;
     let show_loading = st.loading_fw && filter.is_empty() && nat.is_empty();
+    let mut fw_meta: Vec<(f32, Vec<String>, f32)> = Vec::with_capacity(filter.len() + nat.len());
+    let mut total_rules_h = 0.0f32;
+    for (n, (is_nat, rule)) in filter.iter().map(|r| (false, r)).chain(nat.iter().map(|r| (true, r))).enumerate() {
+        if n > 0 {
+            total_rules_h += gap;
+        }
+        let exp = uis.expanded_fw_rule.as_deref() == Some(rule.as_str());
+        let exp_t = ctx.anim(uis, format!("fw:{}:{}", is_nat as u8, rule), exp).clamp(0.0, 1.0);
+        let wrapped: Vec<String> = wrap_text(rule, 11.0, cw - 68.0).into_iter().take(4).collect();
+        let full_h = (40.0 + wrapped.len().max(1) as f32 * 14.5).max(58.0);
+        let rh = 58.0 + (full_h - 58.0) * exp_t;
+        fw_meta.push((exp_t, wrapped, rh));
+        total_rules_h += rh;
+    }
     let list_h = if show_loading {
         44.0 + 12.0 + 44.0
     } else if filter.is_empty() && nat.is_empty() {
         136.0
     } else {
-        let mut h = 0.0f32;
-        let mut n = 0usize;
-        for rule in filter.iter().chain(nat.iter()) {
-            if n > 0 {
-                h += gap;
-            }
-            let exp = uis.expanded_fw_rule.as_deref() == Some(rule.as_str());
-            let lines = if exp { wrap_text(rule, 11.0, cw - 68.0).len().clamp(1, 4) } else { 1 };
-            h += (40.0 + lines as f32 * 14.5).max(58.0);
-            n += 1;
-        }
-        h
+        total_rules_h
     };
     let card_h = pad + 36.0 + gap + 48.0 + gap + 48.0 + gap + tip_h + 44.0 + gap + err_h + list_h + pad;
 
@@ -281,8 +302,14 @@ fn firewall_tab(ui: &mut Ui, st: &AppState, uis: &UiState, ctx: &mut FrameCtx, v
         cy += 44.0 + gap;
 
         if let Some(err) = &st.fw_error {
-            let h = error_banner(ui, uis, Rect::new(cx, cy, cw, 46.0), err, "Retry", Action::FwReload);
-            cy += h + gap;
+            if err_t > 0.01 {
+                ui.with_clip(Rect::new(cx, cy, cw, err_h), |ui| {
+                    ui.with_alpha(err_t, |ui| {
+                        error_banner(ui, uis, Rect::new(cx, cy, cw, 46.0), err, "Retry", Action::FwReload);
+                    });
+                });
+                cy += err_h;
+            }
         }
         if show_loading {
             shimmer(ui, Rect::new(cx, cy, cw, 44.0), ctx.time);
@@ -294,30 +321,31 @@ fn firewall_tab(ui: &mut Ui, st: &AppState, uis: &UiState, ctx: &mut FrameCtx, v
             return;
         }
 
-        let mut first = true;
-        for (is_nat, rule) in filter.iter().map(|r| (false, r)).chain(nat.iter().map(|r| (true, r))) {
-            if !first {
+        for (idx, (is_nat, rule)) in filter.iter().map(|r| (false, r)).chain(nat.iter().map(|r| (true, r))).enumerate() {
+            if idx > 0 {
                 cy += gap;
             }
-            first = false;
-            let exp = uis.expanded_fw_rule.as_deref() == Some(rule.as_str());
-            let lines = if exp {
-                wrap_text(rule, 11.0, cw - 68.0).into_iter().take(4).collect::<Vec<_>>()
-            } else {
-                vec![ellipsize_styled(rule, 11.0, cw - 68.0, true)]
-            };
-            let rh = (40.0 + lines.len() as f32 * 14.5).max(58.0);
+            let (exp_t, wrapped, rh) = &fw_meta[idx];
+            let exp_t = *exp_t;
+            let rh = *rh;
             let r = Rect::new(cx, cy, cw, rh);
             let can_del = rule.starts_with("-A ");
             if r.bottom() - off >= vp.y - 24.0 && r.y - off <= vp.bottom() + 24.0 {
-            widgets::interactive_row_card(ui, uis, r, exp, FIBER_BLUE, SURFACE2, Action::FwExpandRule((*rule).clone()), None, |ui, ir| {
+            widgets::interactive_row_card_t(ui, uis, r, exp_t, FIBER_BLUE, SURFACE2, Action::FwExpandRule((*rule).clone()), None, |ui, ir| {
                 let eyebrow = if is_nat { "NAT PREROUTING DNAT" } else { "FILTER DROP/REJECT" };
                 let ec = if is_nat { SIGNAL_CYAN } else { SYSTEM_RED };
                 ui.text_b(eyebrow, ir.x, ir.y, 10.0, ec);
-                let mut ly = ir.y + 16.0;
-                for l in &lines {
-                    ui.text_mono(l, ir.x, ly, 11.0, INK_PRIMARY);
-                    ly += 14.5;
+                if exp_t > 0.05 {
+                    ui.with_clip(Rect::new(ir.x, ir.y + 16.0, ir.w - 36.0, (ir.bottom() - (ir.y + 16.0)).max(0.0)), |ui| {
+                        let mut ly = ir.y + 16.0;
+                        for l in wrapped {
+                            ui.text_mono(l, ir.x, ly, 11.0, INK_PRIMARY);
+                            ly += 14.5;
+                        }
+                    });
+                } else {
+                    let single = ellipsize_styled(rule, 11.0, cw - 68.0, true);
+                    ui.text_mono(&single, ir.x, ir.y + 16.0, 11.0, INK_PRIMARY);
                 }
                 if can_del {
                     widgets::jidu_icon_button(
@@ -344,7 +372,11 @@ fn diagnostics_tab(ui: &mut Ui, st: &AppState, uis: &UiState, ctx: &mut FrameCtx
     let pad = 14.0;
     let gap = 12.0;
     let cw = w - pad * 2.0;
-    let run_h = if st.active_diag_tool.is_some() { 3.0 + gap } else { 0.0 };
+    let running = st.active_diag_tool.is_some();
+    let run_t = ctx.anim(uis, "diag_shim", running).clamp(0.0, 1.0);
+    let copied = ctx.time < uis.diag_copy_ack_until;
+    let copy_chk = ctx.check_progress(uis, "diag_copy", copied);
+    let run_h = (3.0 + gap) * run_t;
     let card_h = pad + 36.0 + gap + 66.0 + gap + 36.0 + gap + run_h + 200.0 + pad;
 
     let mut next_y = jidu_section_card(ui, uis, 2, 0, x, y, w, card_h, |ui, cy0| {
@@ -365,8 +397,7 @@ fn diagnostics_tab(ui: &mut Ui, st: &AppState, uis: &UiState, ctx: &mut FrameCtx
             let bw = text_width(&lbl, 10.0) + 16.0;
             widgets::jidu_status_badge(ui, cx + cw - 42.0 - bw, cy + 7.0, &lbl, if ok { ROOT_GREEN } else { SYSTEM_RED }, false, ctx.time);
         }
-        let copied = ctx.time < uis.diag_copy_ack_until;
-        widgets::jidu_icon_button(ui, uis, cx + cw - 36.0, cy, Icon::Copy, INK_MUTED, false, copied, true, Action::DiagCopy);
+        widgets::jidu_icon_button_p(ui, uis, cx + cw - 36.0, cy, Icon::Copy, INK_MUTED, false, copied, copy_chk, true, Action::DiagCopy);
         cy += 36.0 + gap;
 
         ui.text("Target Host or IP", cx, cy, 12.0, INK_MUTED);
@@ -375,7 +406,6 @@ fn diagnostics_tab(ui: &mut Ui, st: &AppState, uis: &UiState, ctx: &mut FrameCtx
 
         let tools = [("Ping", Icon::Scan), ("Trace", Icon::Redirect), ("DNS", Icon::Dns)];
         let pw = (cw - 16.0) / 3.0;
-        let running = st.active_diag_tool.is_some();
         for (i, (lbl, ico)) in tools.iter().enumerate() {
             let busy = st.active_diag_tool.as_deref() == Some(*lbl);
             widgets::jidu_pill_rect(
@@ -394,9 +424,11 @@ fn diagnostics_tab(ui: &mut Ui, st: &AppState, uis: &UiState, ctx: &mut FrameCtx
         }
         cy += 36.0 + gap;
 
-        if running {
-            shimmer(ui, Rect::new(cx, cy, cw, 3.0), ctx.time * 1.4);
-            cy += 3.0 + gap;
+        if run_t > 0.01 {
+            ui.with_alpha(run_t, |ui| {
+                shimmer(ui, Rect::new(cx, cy, cw, 3.0 * run_t), ctx.time * 1.4);
+            });
+            cy += run_h;
         }
 
         let out_r = Rect::new(cx, cy, cw, 200.0);
@@ -420,14 +452,19 @@ fn diagnostics_tab(ui: &mut Ui, st: &AppState, uis: &UiState, ctx: &mut FrameCtx
 
     if !st.diag_history.is_empty() {
         next_y += gap;
+        let mut diag_meta: Vec<(f32, Vec<String>, f32)> = Vec::with_capacity(st.diag_history.len());
         let mut list_h = 0.0f32;
         for (idx, entry) in st.diag_history.iter().enumerate() {
             if idx > 0 {
                 list_h += gap;
             }
             let exp = uis.expanded_diag_idx == Some(idx);
-            let out_lines = if exp { wrap_text(&entry.output, 10.0, cw - 24.0).len().min(6) as f32 * 14.0 + 8.0 } else { 0.0 };
-            list_h += 46.0 + out_lines;
+            let exp_t = ctx.anim(uis, format!("diag:{idx}"), exp).clamp(0.0, 1.0);
+            let out_lines: Vec<String> = wrap_text(&entry.output, 10.0, cw - 24.0).into_iter().take(6).collect();
+            let full_out = if out_lines.is_empty() { 0.0 } else { out_lines.len() as f32 * 14.0 + 8.0 };
+            let rh = 46.0 + full_out * exp_t;
+            diag_meta.push((exp_t, out_lines, rh));
+            list_h += rh;
         }
         let dh_t = uis.anim_diag_hist.clamp(0.0, 1.0);
         let h_card = pad + 26.0 + (gap + list_h) * dh_t + pad;
@@ -456,25 +493,26 @@ fn diagnostics_tab(ui: &mut Ui, st: &AppState, uis: &UiState, ctx: &mut FrameCtx
                         if idx > 0 {
                             cy += gap;
                         }
-                        let exp = uis.expanded_diag_idx == Some(idx);
-                        let out_lines = if exp {
-                            wrap_text(&entry.output, 10.0, cw - 24.0).into_iter().take(6).collect::<Vec<_>>()
-                        } else {
-                            Vec::new()
-                        };
-                        let rh = 46.0 + if exp { out_lines.len() as f32 * 14.0 + 8.0 } else { 0.0 };
+                        let (exp_t, out_lines, rh) = &diag_meta[idx];
+                        let exp_t = *exp_t;
+                        let rh = *rh;
                         let r = Rect::new(cx, cy, cw, rh);
-                        widgets::interactive_row_card(ui, uis, r, exp, FIBER_BLUE, SURFACE2, Action::DiagExpand(idx), None, |ui, ir| {
+                        widgets::interactive_row_card_t(ui, uis, r, exp_t, FIBER_BLUE, SURFACE2, Action::DiagExpand(idx), None, |ui, ir| {
                             let lbl = format!("{}ms", entry.duration_ms);
                             let bw = text_width(&lbl, 10.0) + 16.0;
                             ui.ellipsized_w(&format!("{} • {}", entry.tool, entry.target), ir.x, ir.y + 3.0, ir.w - bw - 8.0, 12.0, INK_PRIMARY, 1, false);
                             widgets::jidu_status_badge(ui, ir.right() - bw, ir.y, &lbl, if entry.ok { ROOT_GREEN } else { SYSTEM_RED }, false, ctx.time);
-                            if exp {
-                                let mut ly = ir.y + 30.0;
-                                for l in &out_lines {
-                                    ui.text_mono(l, ir.x, ly, 10.0, INK_MUTED);
-                                    ly += 14.0;
-                                }
+                            if exp_t > 0.01 && !out_lines.is_empty() {
+                                let oy = ir.y + 30.0;
+                                ui.with_clip(Rect::new(ir.x, oy, ir.w, (ir.bottom() - oy).max(0.0)), |ui| {
+                                    ui.with_alpha(exp_t, |ui| {
+                                        let mut ly = oy;
+                                        for l in out_lines {
+                                            ui.text_mono(l, ir.x, ly, 10.0, INK_MUTED);
+                                            ly += 14.0;
+                                        }
+                                    });
+                                });
                             }
                         });
                         cy += rh;

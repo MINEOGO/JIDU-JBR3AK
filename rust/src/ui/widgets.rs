@@ -48,8 +48,9 @@ pub fn jidu_primary_button(
         ui.grad(r, 12.0, top, bot);
         ui.stroke(r, 12.0, with_alpha(0x45FFFFFF, a), 0.8);
         if pressed {
+            let rp = 0.35 + 0.65 * uis.press_frac(r);
             ui.with_clip(r, |ui| {
-                ui.circle(uis.press_pos.0, uis.press_pos.1, (r.w * 0.32).min(46.0), 0x26FFFFFF);
+                ui.circle(uis.press_pos.0, uis.press_pos.1, (r.w * 0.32).min(46.0) * rp, 0x26FFFFFF);
             });
         }
         let sz = 14.0;
@@ -93,6 +94,24 @@ pub fn jidu_pill_rect(
     enabled: bool,
     action: Action,
 ) {
+    jidu_pill_rect_p(ui, uis, r, label, icon, tint, accent_fill, busy, verified, 1.0, enabled, action);
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn jidu_pill_rect_p(
+    ui: &mut Ui,
+    uis: &UiState,
+    r: Rect,
+    label: &str,
+    icon: Option<Icon>,
+    tint: u32,
+    accent_fill: bool,
+    busy: bool,
+    verified: bool,
+    check_p: f32,
+    enabled: bool,
+    action: Action,
+) {
     let active = enabled && !busy;
     let (sc, pressed) = if active { apply_press(ui, uis, r, 0.96) } else { (1.0, false) };
     let cx = r.x + r.w * 0.5;
@@ -117,8 +136,9 @@ pub fn jidu_pill_rect(
         ui.rect(r, 10.0, bg);
         ui.stroke(r, 10.0, rim, 0.8);
         if pressed {
+            let rp = 0.35 + 0.65 * uis.press_frac(r);
             ui.with_clip(r, |ui| {
-                ui.circle(uis.press_pos.0, uis.press_pos.1, (r.w * 0.28).min(34.0), 0x22FFFFFF);
+                ui.circle(uis.press_pos.0, uis.press_pos.1, (r.w * 0.28).min(34.0) * rp, 0x22FFFFFF);
             });
         }
         let fg = if !enabled {
@@ -144,7 +164,7 @@ pub fn jidu_pill_rect(
             }
             ui.ellipsized_w(label, sx + 21.0, ty, (r.right() - 8.0 - (sx + 21.0)).max(8.0), sz, fg, 1, false);
         } else if verified {
-            icons::draw_check_progress(ui, sx, cy - 7.5, 15.0, ROOT_GREEN, 1.0);
+            icons::draw_check_progress(ui, sx, cy - 7.5, 15.0, ROOT_GREEN, check_p);
             ui.ellipsized_w(label, sx + 21.0, ty, (r.right() - 8.0 - (sx + 21.0)).max(8.0), sz, fg, 1, false);
         } else if let Some(ico) = icon {
             icons::draw(ui, ico, sx, cy - 7.5, 15.0, fg);
@@ -197,7 +217,25 @@ pub fn jidu_icon_button(
     action: Action,
 ) {
     let rot = if spinning { uis.time * std::f32::consts::TAU * 1.1 } else { 0.0 };
-    jidu_icon_button_rot(ui, uis, x, y, icon, tint, rot, show_check, enabled, action);
+    jidu_icon_button_anim(ui, uis, x, y, icon, tint, rot, show_check, 1.0, enabled, action);
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn jidu_icon_button_p(
+    ui: &mut Ui,
+    uis: &UiState,
+    x: f32,
+    y: f32,
+    icon: Icon,
+    tint: u32,
+    spinning: bool,
+    show_check: bool,
+    check_p: f32,
+    enabled: bool,
+    action: Action,
+) {
+    let rot = if spinning { uis.time * std::f32::consts::TAU * 1.1 } else { 0.0 };
+    jidu_icon_button_anim(ui, uis, x, y, icon, tint, rot, show_check, check_p, enabled, action);
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -210,6 +248,23 @@ pub fn jidu_icon_button_rot(
     tint: u32,
     rot_rad: f32,
     show_check: bool,
+    enabled: bool,
+    action: Action,
+) {
+    jidu_icon_button_anim(ui, uis, x, y, icon, tint, rot_rad, show_check, 1.0, enabled, action);
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn jidu_icon_button_anim(
+    ui: &mut Ui,
+    uis: &UiState,
+    x: f32,
+    y: f32,
+    icon: Icon,
+    tint: u32,
+    rot_rad: f32,
+    show_check: bool,
+    check_p: f32,
     enabled: bool,
     action: Action,
 ) {
@@ -231,7 +286,7 @@ pub fn jidu_icon_button_rot(
         ui.rect(r, 10.0, bg);
         ui.stroke(r, 10.0, rim, 0.8);
         if show_check {
-            icons::draw_check_progress(ui, x + 10.0, y + 10.0, 16.0, ROOT_GREEN, 1.0);
+            icons::draw_check_progress(ui, x + 10.0, y + 10.0, 16.0, ROOT_GREEN, check_p);
         } else {
             icons::draw_rot(ui, icon, x + 9.5, y + 9.5, 17.0, if enabled { tint } else { INK_DIM }, rot_rad);
         }
@@ -264,8 +319,9 @@ pub fn jidu_action_tile(
         ui.rect(r, 12.0, bg);
         ui.stroke(r, 12.0, rim, 0.8);
         if pressed {
+            let rp = 0.35 + 0.65 * uis.press_frac(r);
             ui.with_clip(r, |ui| {
-                ui.circle(uis.press_pos.0, uis.press_pos.1, (r.w * 0.3).min(36.0), 0x20FFFFFF);
+                ui.circle(uis.press_pos.0, uis.press_pos.1, (r.w * 0.3).min(36.0) * rp, 0x20FFFFFF);
             });
         }
         let br = Rect::new(r.x + 10.0, r.y + (r.h - 28.0) * 0.5, 28.0, 28.0);
@@ -313,17 +369,34 @@ pub fn interactive_row_card<F: FnOnce(&mut Ui, Rect)>(
     long_action: Option<Action>,
     f: F,
 ) {
+    interactive_row_card_t(ui, uis, r, if selected { 1.0 } else { 0.0 }, accent_border, bg_color, action, long_action, f);
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn interactive_row_card_t<F: FnOnce(&mut Ui, Rect)>(
+    ui: &mut Ui,
+    uis: &UiState,
+    r: Rect,
+    sel_t: f32,
+    accent_border: u32,
+    bg_color: u32,
+    action: Action,
+    long_action: Option<Action>,
+    f: F,
+) {
+    let st = sel_t.clamp(0.0, 1.0);
     let (sc, pressed) = apply_press(ui, uis, r, 0.97);
     let cx = r.x + r.w * 0.5;
     let cy = r.y + r.h * 0.5;
     ui.with_xform(cx, cy, sc, 1.0, |ui| {
-        let bg = if selected { with_alpha(accent_border, 0.14) } else { bg_color };
-        let rim = if selected { with_alpha(accent_border, 0.7) } else { BORDER_HAIR };
+        let bg = mix(bg_color, with_alpha(accent_border, 0.14), st);
+        let rim = mix(BORDER_HAIR, with_alpha(accent_border, 0.7), st);
         ui.rect(r, 14.0, bg);
-        ui.stroke(r, 14.0, rim, if selected { 1.1 } else { 0.8 });
+        ui.stroke(r, 14.0, rim, 0.8 + 0.3 * st);
         if pressed {
+            let rp = 0.35 + 0.65 * uis.press_frac(r);
             ui.with_clip(r, |ui| {
-                ui.circle(uis.press_pos.0, uis.press_pos.1, (r.w * 0.25).min(42.0), 0x1AFFFFFF);
+                ui.circle(uis.press_pos.0, uis.press_pos.1, (r.w * 0.25).min(42.0) * rp, 0x1AFFFFFF);
             });
         }
         f(ui, r.inset(12.0, 12.0));
@@ -397,6 +470,7 @@ pub fn icon_button(ui: &mut Ui, x: f32, y: f32, size: f32, icon: Icon, tint: u32
     ui.hit(action, r);
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn jidu_field(
     ui: &mut Ui,
     uis: &UiState,
@@ -407,10 +481,29 @@ pub fn jidu_field(
     is_password: bool,
     leading_search: bool,
 ) {
+    jidu_field_ex(ui, uis, r, value, placeholder, id, is_password, leading_search, false, false);
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn jidu_field_ex(
+    ui: &mut Ui,
+    uis: &UiState,
+    r: Rect,
+    value: &str,
+    placeholder: &str,
+    id: FieldId,
+    is_password: bool,
+    leading_search: bool,
+    shaking: bool,
+    mono: bool,
+) {
     let focused = uis.focus == Some(id);
     let revealed = is_password && uis.reveal_fields.contains(&id);
     ui.rect(r, 11.0, SURFACE2);
-    if focused {
+    if shaking {
+        ui.stroke(r.inset(-1.0, -1.0), 12.0, with_alpha(SYSTEM_RED, 0.24), 1.4);
+        ui.stroke(r, 11.0, SYSTEM_RED, 1.2);
+    } else if focused {
         ui.stroke(r.inset(-1.0, -1.0), 12.0, with_alpha(FIBER_BLUE, 0.22), 1.4);
         ui.stroke(r, 11.0, FIBER_BLUE, 1.2);
     } else {
@@ -444,7 +537,7 @@ pub fn jidu_field(
             ui.rect(Rect::new(r.x + left_pad + 1.0, r.y + (r.h - 18.0) * 0.5, 1.6, 18.0), 0.8, FIBER_BLUE);
         }
     } else {
-        let w = ui.ellipsized(shown, r.x + left_pad, ty, max_w, size, INK_PRIMARY);
+        let w = ui.ellipsized_w(shown, r.x + left_pad, ty, max_w, size, INK_PRIMARY, 0, mono && !(is_password && !revealed));
         if focused && uis.blink_on {
             let cx = (r.x + left_pad + w + 1.5).min(r.right() - right_pad);
             ui.rect(Rect::new(cx, r.y + (r.h - 18.0) * 0.5, 1.6, 18.0), 0.8, FIBER_BLUE);

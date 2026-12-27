@@ -29,10 +29,14 @@ pub fn draw(ui: &mut Ui, st: &AppState, uis: &UiState, ctx: &mut FrameCtx) {
     let cw = w - pad * 2.0;
     let mut cy = top_y + pad;
 
-    let mut path_x = cx;
-    if has_back {
-        widgets::jidu_icon_button(ui, uis, cx, cy, Icon::Back, FIBER_BLUE, false, false, true, Action::FmBack);
-        path_x += 42.0;
+    let back_t = ctx.anim(uis, "fm_back", has_back).clamp(0.0, 1.0);
+    let path_x = cx + 42.0 * back_t;
+    if back_t > 0.01 {
+        ui.with_clip(Rect::new(cx, cy, 42.0 * back_t, 36.0), |ui| {
+            ui.with_alpha(back_t, |ui| {
+                widgets::jidu_icon_button(ui, uis, cx, cy, Icon::Back, FIBER_BLUE, false, false, true, Action::FmBack);
+            });
+        });
     }
     let btns_w = 4.0 * 36.0 + 3.0 * 5.0;
     let path_w = (cx + cw - path_x - btns_w - 6.0).max(40.0);
@@ -40,7 +44,8 @@ pub fn draw(ui: &mut Ui, st: &AppState, uis: &UiState, ctx: &mut FrameCtx) {
 
     let mut ix = cx + cw - btns_w;
     let path_copied = ctx.time < uis.fm_path_ack_until;
-    widgets::jidu_icon_button(ui, uis, ix, cy, Icon::Copy, INK_MUTED, false, path_copied, true, Action::FmCopyPath);
+    let copy_chk = ctx.check_progress(uis, "fm_copy", path_copied);
+    widgets::jidu_icon_button_p(ui, uis, ix, cy, Icon::Copy, INK_MUTED, false, path_copied, copy_chk, true, Action::FmCopyPath);
     ix += 41.0;
     widgets::jidu_icon_button(ui, uis, ix, cy, Icon::Search, if uis.show_fm_search { FIBER_BLUE } else { INK_MUTED }, false, false, true, Action::FmToggleSearch);
     ix += 41.0;
@@ -50,41 +55,51 @@ pub fn draw(ui: &mut Ui, st: &AppState, uis: &UiState, ctx: &mut FrameCtx) {
     cy += 36.0 + 8.0;
 
     let crumbs = breadcrumbs(&st.fm_path);
-    ui.with_clip(Rect::new(cx, cy, cw, 36.0), |ui| {
-        let mut crx = cx;
-        crx += widgets::jidu_pill_button(
-            ui,
-            uis,
-            crx,
-            cy,
-            "/",
-            None,
-            FIBER_BLUE,
-            st.fm_path == "/",
-            false,
-            false,
-            true,
-            Action::FmCrumb("/".to_string()),
-        ) + 6.0;
-        for (name, path) in &crumbs {
-            let pw = widgets::jidu_pill_width(name, false);
-            if crx + pw > cx + cw {
-                break;
-            }
-            crx += widgets::jidu_pill_button(
+    let crumb_clip = Rect::new(cx, cy, cw, 36.0);
+    let total_crumb_w = widgets::jidu_pill_width("/", false)
+        + 6.0
+        + crumbs.iter().map(|(n, _)| widgets::jidu_pill_width(n, false) + 6.0).sum::<f32>();
+    ctx.record_horiz("fm_crumbs", crumb_clip, total_crumb_w);
+    let coff = uis.horiz_off("fm_crumbs");
+    ui.with_clip(crumb_clip, |ui| {
+        let mut crx = cx - coff;
+        let root_w = widgets::jidu_pill_width("/", false);
+        if crx + root_w >= crumb_clip.x - 4.0 && crx <= crumb_clip.right() + 4.0 {
+            widgets::jidu_pill_button(
                 ui,
                 uis,
                 crx,
                 cy,
-                name,
+                "/",
                 None,
-                INK_PRIMARY,
-                path == &st.fm_path,
+                FIBER_BLUE,
+                st.fm_path == "/",
                 false,
                 false,
                 true,
-                Action::FmCrumb(path.clone()),
-            ) + 6.0;
+                Action::FmCrumb("/".to_string()),
+            );
+        }
+        crx += root_w + 6.0;
+        for (name, path) in &crumbs {
+            let pw = widgets::jidu_pill_width(name, false);
+            if crx + pw >= crumb_clip.x - 4.0 && crx <= crumb_clip.right() + 4.0 {
+                widgets::jidu_pill_button(
+                    ui,
+                    uis,
+                    crx,
+                    cy,
+                    name,
+                    None,
+                    INK_PRIMARY,
+                    path == &st.fm_path,
+                    false,
+                    false,
+                    true,
+                    Action::FmCrumb(path.clone()),
+                );
+            }
+            crx += pw + 6.0;
         }
     });
     cy += 36.0;
@@ -133,9 +148,20 @@ pub fn draw(ui: &mut Ui, st: &AppState, uis: &UiState, ctx: &mut FrameCtx) {
     }
 
     let mut list_top = card_r.bottom() + 10.0;
+    let err_t = ctx.anim(uis, "err_fm", st.fm_error.is_some()).clamp(0.0, 1.0);
     if let Some(err) = &st.fm_error {
-        let h = error_banner(ui, uis, Rect::new(x, list_top, w, 46.0), err, "Retry", Action::FmReload);
-        list_top += h + 10.0;
+        if err_t > 0.01 {
+            let tw = w - 38.0 - 88.0;
+            let lines = wrap_text(err, 12.0, tw.max(60.0)).len();
+            let raw_h = (lines as f32 * 16.0 + 20.0).max(46.0) + 10.0;
+            let anim_h = raw_h * err_t;
+            ui.with_clip(Rect::new(x, list_top, w, anim_h), |ui| {
+                ui.with_alpha(err_t, |ui| {
+                    error_banner(ui, uis, Rect::new(x, list_top, w, 46.0), err, "Retry", Action::FmReload);
+                });
+            });
+            list_top += anim_h;
+        }
     }
 
     let list_vp = Rect::new(0.0, list_top, ui.vw, (vp.bottom() - list_top).max(1.0));
@@ -162,16 +188,23 @@ pub fn draw(ui: &mut Ui, st: &AppState, uis: &UiState, ctx: &mut FrameCtx) {
     }
 
     let off = uis.scroll_off(ScrollId::Files) + uis.overscroll_bottom;
+    let ft = uis.fm_dir_enter_t.clamp(0.0, 1.0);
+    let mut row_sel_ts = Vec::with_capacity(visible.len());
+    for e in &visible {
+        let selected = st.fm_selected_paths.iter().any(|p| p == &e.path);
+        row_sel_ts.push(ctx.anim(uis, format!("fm_sel:{}", e.path), selected).clamp(0.0, 1.0));
+    }
     let mut total_h = 0.0f32;
     ui.with_hit_clip(list_vp, |ui| {
         ui.with_clip(list_clip, |ui| {
-            ui.translate_y = -off;
+            ui.translate_y = -off + (1.0 - ft) * 8.0;
+            ui.with_alpha(ft, |ui| {
         let mut ly = list_top;
-        for e in &visible {
+        for (idx, e) in visible.iter().enumerate() {
             let row_h = 58.0;
             let r = Rect::new(x, ly, w, row_h);
             if ly + row_h - off >= list_top - 4.0 && ly - off <= list_vp.bottom() + 4.0 {
-                let selected = st.fm_selected_paths.iter().any(|p| p == &e.path);
+                let row_sel = row_sel_ts[idx];
                 let tap_action = if st.fm_selection_mode {
                     Action::FmToggleSelect(e.path.clone())
                 } else if e.is_dir {
@@ -179,25 +212,29 @@ pub fn draw(ui: &mut Ui, st: &AppState, uis: &UiState, ctx: &mut FrameCtx) {
                 } else {
                     Action::FmFile(e.path.clone())
                 };
-                widgets::interactive_row_card(
+                widgets::interactive_row_card_t(
                     ui,
                     uis,
                     r,
-                    selected,
+                    row_sel,
                     FIBER_BLUE,
                     SURFACE1,
                     tap_action,
                     Some(Action::FmToggleSelect(e.path.clone())),
                     |ui, ir| {
                         let mut tx = ir.x;
-                        if st.fm_selection_mode {
-                            let ccol = if selected { FIBER_BLUE } else { INK_DIM };
-                            if selected {
-                                icons::draw(ui, Icon::CheckCircle, tx, ir.y + ir.h * 0.5 - 10.0, 20.0, FIBER_BLUE);
-                            } else {
-                                ui.stroke(Rect::new(tx + 2.0, ir.y + ir.h * 0.5 - 8.0, 16.0, 16.0), 8.0, ccol, 1.5);
-                            }
-                            tx += 26.0;
+                        if sel_t > 0.01 {
+                            ui.with_alpha(sel_t, |ui| {
+                                if row_sel > 0.01 {
+                                    ui.with_alpha(row_sel, |ui| {
+                                        icons::draw(ui, Icon::CheckCircle, tx, ir.y + ir.h * 0.5 - 10.0, 20.0, FIBER_BLUE);
+                                    });
+                                }
+                                if row_sel < 0.99 {
+                                    ui.stroke(Rect::new(tx + 2.0, ir.y + ir.h * 0.5 - 8.0, 16.0, 16.0), 8.0, with_alpha(INK_DIM, 1.0 - row_sel), 1.5);
+                                }
+                            });
+                            tx += 26.0 * sel_t;
                         }
                         let icon = match file_icon_for(e) {
                             FileIcon::Folder => Icon::Folder,
@@ -240,6 +277,7 @@ pub fn draw(ui: &mut Ui, st: &AppState, uis: &UiState, ctx: &mut FrameCtx) {
             ly += row_h + 6.0;
         }
         total_h = ly - list_top + 6.0;
+            });
         });
     });
     ui.translate_y = 0.0;

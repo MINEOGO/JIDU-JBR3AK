@@ -23,7 +23,7 @@ pub fn draw(ui: &mut Ui, st: &AppState, uis: &UiState, ctx: &mut FrameCtx) {
         let mut y = vp.y + 4.0;
         y = led_card(ui, st, uis, ctx, x, y, w) + 12.0;
         y = service_card(ui, st, uis, x, y, w) + 12.0;
-        y = app_card(ui, st, uis, x, y, w) + 12.0;
+        y = app_card(ui, st, uis, ctx, x, y, w) + 12.0;
         total_h = y - vp.y + 8.0;
         });
     });
@@ -59,7 +59,8 @@ fn led_card(ui: &mut Ui, st: &AppState, uis: &UiState, ctx: &mut FrameCtx, x: f3
     let pad = 14.0;
     let gap = 12.0;
     let cw = w - pad * 2.0;
-    let recent_h = if st.led_history.is_empty() { 0.0 } else { gap + 22.0 };
+    let rec_t = ctx.anim(uis, "led_rec", !st.led_history.is_empty()).clamp(0.0, 1.0);
+    let recent_h = (gap + 22.0) * rec_t;
     let card_h = pad + 36.0 + gap + 210.0 + gap + 18.0 + 34.0 + 4.0 + 36.0 + gap + 32.0 + recent_h + pad;
 
     jidu_section_card(ui, uis, 4, 0, x, y, w, card_h, |ui, cy0| {
@@ -73,7 +74,7 @@ fn led_card(ui: &mut Ui, st: &AppState, uis: &UiState, ctx: &mut FrameCtx, x: f3
             "LED Off".to_string()
         };
         ui.ellipsized(&sub, cx, cy + 20.0, cw - 88.0, 11.0, INK_MUTED);
-        let eff = st.effective_led_color();
+        let eff = uis.led_preview_color();
         let prev_cx = cx + cw - 46.0 - 8.0 - 12.0;
         let prev_cy = cy + 18.0;
         ui.circle(prev_cx, prev_cy, 12.0, eff);
@@ -109,7 +110,7 @@ fn led_card(ui: &mut Ui, st: &AppState, uis: &UiState, ctx: &mut FrameCtx, x: f3
         let slider_r = Rect::new(cx, cy, cw, 34.0);
         ctx.rects.insert("led_slider", slider_r);
         let slider_col = if st.led_base_color == 0xFF000000 { FIBER_BLUE } else { st.led_base_color };
-        widgets::slider(ui, slider_r, st.led_brightness, slider_col, true);
+        widgets::slider(ui, slider_r, uis.anim_led_brightness, slider_col, true);
         ui.hit(Action::LedSlider, slider_r);
         cy += 34.0 + 4.0;
         widgets::jidu_pill_rect(
@@ -150,18 +151,22 @@ fn led_card(ui: &mut Ui, st: &AppState, uis: &UiState, ctx: &mut FrameCtx, x: f3
         }
         cy += 32.0;
 
-        if !st.led_history.is_empty() {
-            cy += gap;
-            ui.text("Recent", cx, cy + 3.0, 11.0, INK_MUTED);
-            let n = st.led_history.len().min(6);
-            let r_w = n as f32 * 20.0 + (n - 1) as f32 * 6.0;
-            let mut rx = cx + cw - r_w;
-            for c in st.led_history.iter().take(6) {
-                ui.circle(rx + 10.0, cy + 10.0, 10.0, *c);
-                ui.stroke(Rect::new(rx, cy, 20.0, 20.0), 10.0, BORDER_HAIR, 0.8);
-                ui.hit(Action::LedRecent(*c), Rect::new(rx - 4.0, cy - 8.0, 28.0, 36.0));
-                rx += 26.0;
-            }
+        if rec_t > 0.01 && !st.led_history.is_empty() {
+            ui.with_clip(Rect::new(cx, cy, cw, recent_h), |ui| {
+                ui.with_alpha(rec_t, |ui| {
+                    cy += gap;
+                    ui.text("Recent", cx, cy + 3.0, 11.0, INK_MUTED);
+                    let n = st.led_history.len().min(6);
+                    let r_w = n as f32 * 20.0 + (n - 1) as f32 * 6.0;
+                    let mut rx = cx + cw - r_w;
+                    for c in st.led_history.iter().take(6) {
+                        ui.circle(rx + 10.0, cy + 10.0, 10.0, *c);
+                        ui.stroke(Rect::new(rx, cy, 20.0, 20.0), 10.0, BORDER_HAIR, 0.8);
+                        ui.hit(Action::LedRecent(*c), Rect::new(rx - 4.0, cy - 8.0, 28.0, 36.0));
+                        rx += 26.0;
+                    }
+                });
+            });
         }
     })
 }
@@ -287,15 +292,13 @@ fn service_card(ui: &mut Ui, st: &AppState, uis: &UiState, x: f32, y: f32, w: f3
     })
 }
 
-fn app_card(ui: &mut Ui, st: &AppState, uis: &UiState, x: f32, y: f32, w: f32) -> f32 {
+fn app_card(ui: &mut Ui, st: &AppState, uis: &UiState, ctx: &mut FrameCtx, x: f32, y: f32, w: f32) -> f32 {
     let pad = 14.0;
     let gap = 12.0;
     let cw = w - pad * 2.0;
-    let dl_h = if matches!(st.update_state, UpdateState::Downloading { .. }) {
-        gap + 7.0 + 6.0 + 16.0
-    } else {
-        0.0
-    };
+    let dl_active = matches!(st.update_state, UpdateState::Downloading { .. });
+    let dl_t = ctx.anim(uis, "ctrl_dl", dl_active).clamp(0.0, 1.0);
+    let dl_h = (gap + 7.0 + 6.0 + 16.0) * dl_t;
     let card_h = pad + 26.0 + gap + 38.0 + dl_h + pad;
 
     jidu_section_card(ui, uis, 4, 2, x, y, w, card_h, |ui, cy0| {
@@ -333,17 +336,23 @@ fn app_card(ui: &mut Ui, st: &AppState, uis: &UiState, x: f32, y: f32, w: f32) -
         );
         cy += 38.0;
 
-        if let UpdateState::Downloading { progress, downloaded, total, .. } = &st.update_state {
-            cy += gap;
-            widgets::progress(ui, Rect::new(cx, cy, cw, 7.0), *progress, FIBER_BLUE);
-            cy += 13.0;
-            let dl_txt = if *total > 0 {
-                format!("{} / {}", fmt_bytes(*downloaded), fmt_bytes(*total))
-            } else {
-                fmt_bytes(*downloaded)
-            };
-            ui.text(&dl_txt, cx, cy, 11.0, INK_MUTED);
-            ui.text_r(&format!("{}%", (progress * 100.0).round() as i32), cx + cw, cy, 11.0, FIBER_BLUE);
+        if dl_t > 0.01 {
+            if let UpdateState::Downloading { progress, downloaded, total, .. } = &st.update_state {
+                ui.with_clip(Rect::new(cx, cy, cw, dl_h), |ui| {
+                    ui.with_alpha(dl_t, |ui| {
+                        cy += gap;
+                        widgets::progress(ui, Rect::new(cx, cy, cw, 7.0), uis.anim_dl_prog.clamp(0.0, 1.0), FIBER_BLUE);
+                        cy += 13.0;
+                        let dl_txt = if *total > 0 {
+                            format!("{} / {}", fmt_bytes(*downloaded), fmt_bytes(*total))
+                        } else {
+                            fmt_bytes(*downloaded)
+                        };
+                        ui.text(&dl_txt, cx, cy, 11.0, INK_MUTED);
+                        ui.text_r(&format!("{}%", (progress * 100.0).round() as i32), cx + cw, cy, 11.0, FIBER_BLUE);
+                    });
+                });
+            }
         }
     })
 }

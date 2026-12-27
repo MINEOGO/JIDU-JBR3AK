@@ -118,7 +118,7 @@ pub fn draw(ui: &mut Ui, st: &AppState, uis: &UiState, ctx: &mut FrameCtx) {
         }
 
         y += gap;
-        y = router_card(ui, st, uis, x, y, w, ctx.time) + gap;
+        y = router_card(ui, st, uis, ctx, x, y, w) + gap;
 
         if st.show_chart_widget {
             y = telemetry_card(ui, st, uis, x, y, w, ctx.time) + gap;
@@ -127,7 +127,7 @@ pub fn draw(ui: &mut Ui, st: &AppState, uis: &UiState, ctx: &mut FrameCtx) {
             y = storage_card(ui, st, uis, x, y, w, ctx.time) + gap;
         }
         if st.show_unlock_widget {
-            y = jailbreak_card(ui, st, uis, x, y, w, ctx.time) + gap;
+            y = jailbreak_card(ui, st, uis, ctx, x, y, w) + gap;
         }
         total_h = y - vp.y + 8.0;
         });
@@ -136,21 +136,22 @@ pub fn draw(ui: &mut Ui, st: &AppState, uis: &UiState, ctx: &mut FrameCtx) {
     ctx.record_scroll(ScrollId::Overview, total_h, vp.h);
 }
 
-fn router_card(ui: &mut Ui, st: &AppState, uis: &UiState, x: f32, y: f32, w: f32, time: f32) -> f32 {
+fn router_card(ui: &mut Ui, st: &AppState, uis: &UiState, ctx: &mut FrameCtx, x: f32, y: f32, w: f32) -> f32 {
+    let time = ctx.time;
     let pad = if st.compact_dashboard { 11.0 } else { 14.0 };
     let gap = if st.compact_dashboard { 8.0 } else { 12.0 };
     let cw = w - pad * 2.0;
-    let err_h = if let Some(err) = &st.verify_error {
-        if !st.is_verified {
-            let tw = cw - 38.0 - 88.0;
-            let lines = wrap_text(err, 12.0, tw.max(60.0)).len();
-            (lines as f32 * 16.0 + 20.0).max(46.0) + gap
-        } else {
-            0.0
-        }
+    let err_show = st.verify_error.is_some() && !st.is_verified;
+    let err_t = ctx.anim(uis, "err_verify", err_show).clamp(0.0, 1.0);
+    let verify_chk = ctx.check_progress(uis, "verify_chk", st.is_verified && !st.verifying);
+    let err_raw_h = if let Some(err) = &st.verify_error {
+        let tw = cw - 38.0 - 88.0;
+        let lines = wrap_text(err, 12.0, tw.max(60.0)).len();
+        (lines as f32 * 16.0 + 20.0).max(46.0) + gap
     } else {
         0.0
     };
+    let err_h = err_raw_h * err_t;
     let dt = uis.anim_conn_details.clamp(0.0, 1.0);
     let details_full_h = 1.0 + 8.0 * 4.0 + 18.0 * 3.0 + gap;
     let details_h = details_full_h * dt;
@@ -175,7 +176,7 @@ fn router_card(ui: &mut Ui, st: &AppState, uis: &UiState, x: f32, y: f32, w: f32
             st.target_host.clone()
         };
         ui.ellipsized_w(&sub, cx, cy + 20.0, cw - pill_w - 10.0, 11.0, INK_MUTED, 0, true);
-        widgets::jidu_pill_rect(
+        widgets::jidu_pill_rect_p(
             ui,
             uis,
             Rect::new(cx + cw - pill_w, cy, pill_w, 36.0),
@@ -185,6 +186,7 @@ fn router_card(ui: &mut Ui, st: &AppState, uis: &UiState, x: f32, y: f32, w: f32
             true,
             st.verifying,
             st.is_verified && !st.verifying,
+            verify_chk,
             true,
             Action::Verify,
         );
@@ -250,9 +252,13 @@ fn router_card(ui: &mut Ui, st: &AppState, uis: &UiState, x: f32, y: f32, w: f32
         cy += 40.0 + gap;
 
         if let Some(err) = &st.verify_error {
-            if !st.is_verified {
-                let h = error_banner(ui, uis, Rect::new(cx, cy, cw, 46.0), err, "Retry", Action::Verify);
-                cy += h + gap;
+            if err_t > 0.01 && !st.is_verified {
+                ui.with_clip(Rect::new(cx, cy, cw, err_h), |ui| {
+                    ui.with_alpha(err_t, |ui| {
+                        error_banner(ui, uis, Rect::new(cx, cy, cw, 46.0), err, "Retry", Action::Verify);
+                    });
+                });
+                cy += err_h;
             }
         }
 
@@ -581,16 +587,22 @@ fn storage_card(ui: &mut Ui, st: &AppState, uis: &UiState, x: f32, y: f32, w: f3
     })
 }
 
-fn jailbreak_card(ui: &mut Ui, st: &AppState, uis: &UiState, x: f32, y: f32, w: f32, time: f32) -> f32 {
+fn jailbreak_card(ui: &mut Ui, st: &AppState, uis: &UiState, ctx: &mut FrameCtx, x: f32, y: f32, w: f32) -> f32 {
+    let time = ctx.time;
     let pad = if st.compact_dashboard { 11.0 } else { 14.0 };
     let gap = if st.compact_dashboard { 8.0 } else { 12.0 };
     let cw = w - pad * 2.0;
     let show_ssh = st.is_jailbroken || st.is_verified;
+    let show_prog = st.busy && st.exploit_progress > 0.0;
+    let prog_t = ctx.anim(uis, "exp_prog", show_prog).clamp(0.0, 1.0);
+    let ssh_t = ctx.anim(uis, "ssh_row", show_ssh).clamp(0.0, 1.0);
+    let copied = time < uis.copy_ack_until;
+    let ssh_chk = ctx.check_progress(uis, "ssh_copy", copied);
     let con_h = uis.exploit_log_h;
     let uc_t = uis.anim_unlock_card.clamp(0.0, 1.0);
     let body_full_h = {
-        let prog_h = if st.busy && st.exploit_progress > 0.0 { 6.0 + gap } else { 0.0 };
-        let ssh_h = if show_ssh { gap + 48.0 } else { 0.0 };
+        let prog_h = (6.0 + gap) * prog_t;
+        let ssh_h = (gap + 48.0) * ssh_t;
         gap + 66.0 + gap + 44.0 + gap + prog_h + 28.0 + con_h + ssh_h
     };
     let body_h = body_full_h * uc_t;
@@ -627,9 +639,10 @@ fn jailbreak_card(ui: &mut Ui, st: &AppState, uis: &UiState, x: f32, y: f32, w: 
         let fw1 = (cw - fgap) * 1.15 / 2.0;
         let fw2 = (cw - fgap) - fw1;
         let shake = shake_offset(time, uis.jailbreak_shake_t);
+        let shaking = shake.abs() > 0.1;
         ui.text("Router URL", cx + shake, cy, 12.0, INK_MUTED);
         ui.text("Admin Pass", cx + fw1 + fgap + shake, cy, 12.0, INK_MUTED);
-        widgets::jidu_field(
+        widgets::jidu_field_ex(
             ui,
             uis,
             Rect::new(cx + shake, cy + 22.0, fw1, 44.0),
@@ -638,8 +651,10 @@ fn jailbreak_card(ui: &mut Ui, st: &AppState, uis: &UiState, x: f32, y: f32, w: 
             FieldId::Url,
             false,
             false,
+            shaking,
+            false,
         );
-        widgets::jidu_field(
+        widgets::jidu_field_ex(
             ui,
             uis,
             Rect::new(cx + fw1 + fgap + shake, cy + 22.0, fw2, 44.0),
@@ -647,6 +662,8 @@ fn jailbreak_card(ui: &mut Ui, st: &AppState, uis: &UiState, x: f32, y: f32, w: 
             "Password",
             FieldId::AdminPass,
             true,
+            false,
+            shaking,
             false,
         );
         cy += 66.0 + gap;
@@ -664,9 +681,14 @@ fn jailbreak_card(ui: &mut Ui, st: &AppState, uis: &UiState, x: f32, y: f32, w: 
         );
         cy += 44.0 + gap;
 
-        if st.busy && st.exploit_progress > 0.0 {
-            widgets::progress(ui, Rect::new(cx, cy, cw, 6.0), st.exploit_progress, SYSTEM_RED);
-            cy += 6.0 + gap;
+        if prog_t > 0.01 {
+            let ph = (6.0 + gap) * prog_t;
+            ui.with_clip(Rect::new(cx, cy, cw, ph), |ui| {
+                ui.with_alpha(prog_t, |ui| {
+                    widgets::progress(ui, Rect::new(cx, cy, cw, 6.0), uis.anim_exploit_prog.clamp(0.0, 1.0), SYSTEM_RED);
+                });
+            });
+            cy += ph;
         }
 
         let con_r = Rect::new(cx, cy, cw, 28.0 + con_h);
@@ -679,45 +701,55 @@ fn jailbreak_card(ui: &mut Ui, st: &AppState, uis: &UiState, x: f32, y: f32, w: 
         ui.hit(Action::ResizeConsole, Rect::new(cx, cy, cw, 28.0));
         cy += 28.0;
         let lh = 15.0;
-        let fit = ((con_h - 20.0) / lh).floor().max(1.0) as usize;
-        let start = st.logs.len().saturating_sub(fit);
         let box_r = Rect::new(cx + 10.0, cy, cw - 20.0, con_h);
+        let total_log_h = st.logs.len() as f32 * lh + 16.0;
+        let max_log_scroll = (total_log_h - con_h).max(0.0);
+        ctx.exploit_log_max = max_log_scroll;
+        ctx.rects.insert("exploit_console", box_r);
+        let log_off = uis.exploit_log_scroll.clamp(0.0, max_log_scroll);
         ui.with_clip(box_r, |ui| {
-            let mut ly = cy + 8.0;
-            for line in st.logs.iter().skip(start) {
-                let shown = ellipsize_styled(line, 11.0, box_r.w, true);
-                let col = if line.contains("[!!]") || line.contains("[err]") {
-                    0xFFFCA5A5
-                } else if line.contains("warn") {
-                    WARM_AMBER
-                } else {
-                    0xFF86EFAC
-                };
-                ui.text_mono(&shown, box_r.x, ly, 11.0, col);
+            let mut ly = cy + 8.0 - log_off;
+            for line in &st.logs {
+                if ly + lh >= box_r.y - 2.0 && ly <= box_r.bottom() + 2.0 {
+                    let shown = ellipsize_styled(line, 11.0, box_r.w, true);
+                    let col = if line.contains("[!!]") || line.contains("[err]") {
+                        0xFFFCA5A5
+                    } else if line.contains("warn") {
+                        WARM_AMBER
+                    } else {
+                        0xFF86EFAC
+                    };
+                    ui.text_mono(&shown, box_r.x, ly, 11.0, col);
+                }
                 ly += lh;
             }
         });
         cy += con_h;
 
-        if show_ssh {
-            cy += gap;
-            let row = Rect::new(cx, cy, cw, 48.0);
-            ui.rect(row, 12.0, SURFACE2);
-            ui.stroke(row, 12.0, BORDER_HAIR, 0.8);
-            ui.ellipsized_w(&format!("ssh root@{}", st.target_host), row.x + 12.0, row.y + 16.0, row.w - 60.0, 12.0, SIGNAL_CYAN, 0, true);
-            let copied = time < uis.copy_ack_until;
-            widgets::jidu_icon_button(
-                ui,
-                uis,
-                row.right() - 42.0,
-                row.y + 6.0,
-                Icon::Copy,
-                INK_PRIMARY,
-                false,
-                copied,
-                true,
-                Action::CopySshCommand,
-            );
+        if ssh_t > 0.01 {
+            let sh = (gap + 48.0) * ssh_t;
+            ui.with_clip(Rect::new(cx, cy, cw, sh), |ui| {
+                ui.with_alpha(ssh_t, |ui| {
+                    let ry = cy + gap;
+                    let row = Rect::new(cx, ry, cw, 48.0);
+                    ui.rect(row, 12.0, SURFACE2);
+                    ui.stroke(row, 12.0, BORDER_HAIR, 0.8);
+                    ui.ellipsized_w(&format!("ssh root@{}", st.target_host), row.x + 12.0, row.y + 16.0, row.w - 60.0, 12.0, SIGNAL_CYAN, 0, true);
+                    widgets::jidu_icon_button_p(
+                        ui,
+                        uis,
+                        row.right() - 42.0,
+                        row.y + 6.0,
+                        Icon::Copy,
+                        INK_PRIMARY,
+                        false,
+                        copied,
+                        ssh_chk,
+                        true,
+                        Action::CopySshCommand,
+                    );
+                });
+            });
         }
             });
         });

@@ -1,6 +1,6 @@
 use super::action::{Action, FieldId};
 use super::draw::*;
-use super::state::{shake_offset, FrameCtx, UiState};
+use super::state::{shake_offset, FrameCtx, OverlaySnap, UiState};
 use super::widgets;
 use crate::app::AppState;
 use crate::models::{fmt_bytes, UpdateState};
@@ -23,44 +23,93 @@ pub fn active(st: &AppState) -> bool {
         )
 }
 
-pub fn draw(ui: &mut Ui, st: &AppState, uis: &UiState, ctx: &mut FrameCtx) {
-    if !active(st) && uis.overlay_t < 0.01 {
-        return;
-    }
-    let extra = if uis.overlay_error.is_some() { 20.0 } else { 0.0 };
+pub fn snapshot(st: &AppState) -> Option<OverlaySnap> {
     if st.ssh_pass_prompt {
-        modal(ui, uis, 400.0, 200.0 + extra, |ui, r| ssh_password(ui, st, uis, ctx, r));
+        Some(OverlaySnap::SshPass)
     } else if let Some(dev) = &st.speed_target {
-        sheet(ui, uis, 420.0, 344.0, |ui, r| speed_limit(ui, uis, dev, r));
+        Some(OverlaySnap::Speed(dev.clone()))
     } else if let Some(dev) = &st.detail_device {
-        sheet(ui, uis, 420.0, 240.0, |ui, r| device_detail(ui, st, uis, dev, r));
+        Some(OverlaySnap::Detail(dev.clone()))
     } else if st.show_block_dialog {
-        sheet(ui, uis, 420.0, 274.0 + extra, |ui, r| block_dialog(ui, uis, ctx, r));
+        Some(OverlaySnap::Block)
     } else if st.show_fwd_dialog {
-        sheet(ui, uis, 420.0, 352.0 + extra, |ui, r| forward_dialog(ui, uis, ctx, r));
+        Some(OverlaySnap::Forward)
     } else if st.show_redir_dialog {
-        sheet(ui, uis, 420.0, 400.0 + extra, |ui, r| redirect_dialog(ui, uis, ctx, r));
-    } else if let Some((_is_nat, rule)) = &st.pending_delete_fw {
-        modal(ui, uis, 400.0, 186.0, |ui, r| delete_confirm(ui, uis, rule, r));
+        Some(OverlaySnap::Redirect)
+    } else if let Some((is_nat, rule)) = &st.pending_delete_fw {
+        Some(OverlaySnap::DeleteRule(*is_nat, rule.clone()))
     } else if let Some((path, content)) = &st.editing_file {
-        modal(ui, uis, 440.0, 386.0, |ui, r| editor(ui, uis, path, content, r));
+        Some(OverlaySnap::Editor(path.clone(), content.clone()))
     } else if let Some(entry) = &st.props_entry {
-        sheet(ui, uis, 420.0, 306.0, |ui, r| properties(ui, uis, entry, r));
+        Some(OverlaySnap::Props(entry.clone()))
     } else if st.confirm_reboot {
-        modal(ui, uis, 400.0, 186.0, |ui, r| reboot_confirm(ui, uis, r));
+        Some(OverlaySnap::Reboot)
     } else if st.show_root_pw_dialog {
-        modal(ui, uis, 400.0, 200.0 + extra, |ui, r| root_password(ui, uis, ctx, r));
+        Some(OverlaySnap::RootPw)
     } else if matches!(
         st.update_state,
         UpdateState::Downloading { .. } | UpdateState::Ready { .. } | UpdateState::Failed(_)
     ) {
-        let h = match &st.update_state {
-            UpdateState::Downloading { .. } => 180.0,
-            UpdateState::Ready { .. } => 176.0,
-            _ => 176.0,
-        };
-        modal(ui, uis, 400.0, h, |ui, r| update_dialog(ui, st, uis, r));
+        Some(OverlaySnap::Update(st.update_state.clone()))
+    } else {
+        None
     }
+}
+
+pub fn draw(ui: &mut Ui, st: &AppState, uis: &UiState, ctx: &mut FrameCtx) {
+    let is_live = active(st);
+    if !is_live && uis.overlay_t < 0.01 {
+        return;
+    }
+    let prev_hits = ui.hits_enabled;
+    ui.hits_enabled = is_live;
+    let snap = if is_live { snapshot(st) } else { uis.last_overlay.clone() };
+    let extra = if uis.overlay_error.is_some() { 20.0 } else { 0.0 };
+    if let Some(ov) = snap {
+        match &ov {
+            OverlaySnap::SshPass => {
+                modal(ui, uis, 400.0, 200.0 + extra, |ui, r| ssh_password(ui, st, uis, ctx, r));
+            }
+            OverlaySnap::Speed(dev) => {
+                sheet(ui, uis, 420.0, 344.0, |ui, r| speed_limit(ui, uis, dev, r));
+            }
+            OverlaySnap::Detail(dev) => {
+                sheet(ui, uis, 420.0, 240.0, |ui, r| device_detail(ui, st, uis, dev, r));
+            }
+            OverlaySnap::Block => {
+                sheet(ui, uis, 420.0, 274.0 + extra, |ui, r| block_dialog(ui, uis, ctx, r));
+            }
+            OverlaySnap::Forward => {
+                sheet(ui, uis, 420.0, 352.0 + extra, |ui, r| forward_dialog(ui, uis, ctx, r));
+            }
+            OverlaySnap::Redirect => {
+                sheet(ui, uis, 420.0, 400.0 + extra, |ui, r| redirect_dialog(ui, uis, ctx, r));
+            }
+            OverlaySnap::DeleteRule(_is_nat, rule) => {
+                modal(ui, uis, 400.0, 186.0, |ui, r| delete_confirm(ui, uis, rule, r));
+            }
+            OverlaySnap::Editor(path, content) => {
+                modal(ui, uis, 440.0, 386.0, |ui, r| editor(ui, uis, path, content, r));
+            }
+            OverlaySnap::Props(entry) => {
+                sheet(ui, uis, 420.0, 306.0, |ui, r| properties(ui, uis, entry, r));
+            }
+            OverlaySnap::Reboot => {
+                modal(ui, uis, 400.0, 186.0, |ui, r| reboot_confirm(ui, uis, r));
+            }
+            OverlaySnap::RootPw => {
+                modal(ui, uis, 400.0, 200.0 + extra, |ui, r| root_password(ui, uis, ctx, r));
+            }
+            OverlaySnap::Update(upd) => {
+                let h = match upd {
+                    UpdateState::Downloading { .. } => 180.0,
+                    _ => 176.0,
+                };
+                modal(ui, uis, 400.0, h, |ui, r| update_dialog(ui, upd, uis, r));
+            }
+        }
+    }
+    ui.hits_enabled = prev_hits;
 }
 
 fn scrim(ui: &mut Ui, uis: &UiState) {
@@ -130,8 +179,9 @@ fn actions(ui: &mut Ui, uis: &UiState, r: Rect, primary: &str, tint: u32, primar
 fn ssh_password(ui: &mut Ui, st: &AppState, uis: &UiState, ctx: &mut FrameCtx, r: Rect) {
     title(ui, r, "SSH Password Required");
     let shake = shake_offset(ctx.time, uis.overlay_shake_t);
+    let shaking = shake.abs() > 0.1;
     ui.text("Root password", r.x + shake, r.y + 34.0, 12.0, INK_MUTED);
-    widgets::jidu_field(ui, uis, Rect::new(r.x + shake, r.y + 56.0, r.w, 44.0), &st.ssh_pass_draft, "Enter root password", FieldId::SshPassDraft, true, false);
+    widgets::jidu_field_ex(ui, uis, Rect::new(r.x + shake, r.y + 56.0, r.w, 44.0), &st.ssh_pass_draft, "Enter root password", FieldId::SshPassDraft, true, false, shaking, false);
     overlay_err_text(ui, uis, r);
     let py = r.bottom() - 36.0;
     let cw = widgets::jidu_pill_width("Connect", false).max(94.0);
@@ -185,19 +235,20 @@ fn device_detail(ui: &mut Ui, st: &AppState, uis: &UiState, dev: &crate::models:
     widgets::jidu_pill_rect(ui, uis, Rect::new(r.x + bw + 8.0, by, bw, 36.0), "Copy MAC", None, FIBER_BLUE, false, false, false, true, Action::CopyDetailMac);
 }
 
-fn field_label(ui: &mut Ui, uis: &UiState, r: Rect, y: f32, label: &str, value: &str, placeholder: &str, id: FieldId) -> f32 {
+fn field_label(ui: &mut Ui, uis: &UiState, r: Rect, y: f32, label: &str, value: &str, placeholder: &str, id: FieldId, shaking: bool) -> f32 {
     ui.text(label, r.x, y, 12.0, INK_MUTED);
     let fr = Rect::new(r.x, y + 20.0, r.w, 44.0);
-    widgets::jidu_field(ui, uis, fr, value, placeholder, id, false, false);
+    widgets::jidu_field_ex(ui, uis, fr, value, placeholder, id, false, false, shaking, false);
     fr.bottom()
 }
 
 fn block_dialog(ui: &mut Ui, uis: &UiState, ctx: &mut FrameCtx, r: Rect) {
     title(ui, r, "Block IP / Port");
     let shake = shake_offset(ctx.time, uis.overlay_shake_t);
+    let shaking = shake.abs() > 0.1;
     let sr = Rect::new(r.x + shake, r.y, r.w, r.h);
-    let y1 = field_label(ui, uis, sr, sr.y + 32.0, "IP Address", &uis.block_ip, "192.168.31.50", FieldId::BlockIp);
-    let _ = field_label(ui, uis, sr, y1 + 12.0, "Port (optional)", &uis.block_port, "443", FieldId::BlockPort);
+    let y1 = field_label(ui, uis, sr, sr.y + 32.0, "IP Address", &uis.block_ip, "192.168.31.50", FieldId::BlockIp, shaking);
+    let _ = field_label(ui, uis, sr, y1 + 12.0, "Port (optional)", &uis.block_port, "443", FieldId::BlockPort, false);
     overlay_err_text(ui, uis, r);
     actions(ui, uis, r, "Block", SYSTEM_RED, Action::ConfirmBlockIp, true);
 }
@@ -205,10 +256,11 @@ fn block_dialog(ui: &mut Ui, uis: &UiState, ctx: &mut FrameCtx, r: Rect) {
 fn forward_dialog(ui: &mut Ui, uis: &UiState, ctx: &mut FrameCtx, r: Rect) {
     title(ui, r, "Add Port Forward (TCP)");
     let shake = shake_offset(ctx.time, uis.overlay_shake_t);
+    let shaking = shake.abs() > 0.1;
     let sr = Rect::new(r.x + shake, r.y, r.w, r.h);
-    let y1 = field_label(ui, uis, sr, sr.y + 32.0, "External port", &uis.fwd_ext, "8080", FieldId::ForwardExt);
-    let y2 = field_label(ui, uis, sr, y1 + 10.0, "Internal IP", &uis.fwd_ip, "192.168.31.100", FieldId::ForwardIp);
-    let _ = field_label(ui, uis, sr, y2 + 10.0, "Internal port", &uis.fwd_port, "80", FieldId::ForwardPort);
+    let y1 = field_label(ui, uis, sr, sr.y + 32.0, "External port", &uis.fwd_ext, "8080", FieldId::ForwardExt, shaking && uis.fwd_ext.trim().is_empty());
+    let y2 = field_label(ui, uis, sr, y1 + 10.0, "Internal IP", &uis.fwd_ip, "192.168.31.100", FieldId::ForwardIp, shaking && uis.fwd_ip.trim().is_empty());
+    let _ = field_label(ui, uis, sr, y2 + 10.0, "Internal port", &uis.fwd_port, "80", FieldId::ForwardPort, shaking && uis.fwd_port.trim().is_empty());
     overlay_err_text(ui, uis, r);
     actions(ui, uis, r, "Add", FIBER_BLUE, Action::ConfirmForward, true);
 }
@@ -216,10 +268,11 @@ fn forward_dialog(ui: &mut Ui, uis: &UiState, ctx: &mut FrameCtx, r: Rect) {
 fn redirect_dialog(ui: &mut Ui, uis: &UiState, ctx: &mut FrameCtx, r: Rect) {
     title(ui, r, "Add Traffic Redirect");
     let shake = shake_offset(ctx.time, uis.overlay_shake_t);
+    let shaking = shake.abs() > 0.1;
     let sr = Rect::new(r.x + shake, r.y, r.w, r.h);
-    let y1 = field_label(ui, uis, sr, sr.y + 32.0, "ALL or device IP", &uis.redir_src, "ALL", FieldId::RedirectSrc);
-    let y2 = field_label(ui, uis, sr, y1 + 8.0, "Source port (80/53/443)", &uis.redir_port, "80", FieldId::RedirectPort);
-    let y3 = field_label(ui, uis, sr, y2 + 8.0, "URL or IP:port", &uis.redir_dst, "https://example.com", FieldId::RedirectDst);
+    let y1 = field_label(ui, uis, sr, sr.y + 32.0, "ALL or device IP", &uis.redir_src, "ALL", FieldId::RedirectSrc, false);
+    let y2 = field_label(ui, uis, sr, y1 + 8.0, "Source port (80/53/443)", &uis.redir_port, "80", FieldId::RedirectPort, false);
+    let y3 = field_label(ui, uis, sr, y2 + 8.0, "URL or IP:port", &uis.redir_dst, "https://example.com", FieldId::RedirectDst, shaking);
     ui.para(
         "HTTPS (443) redirects show a TLS warning unless the destination serves a trusted cert.",
         r.x,
@@ -313,24 +366,26 @@ fn reboot_confirm(ui: &mut Ui, uis: &UiState, r: Rect) {
 fn root_password(ui: &mut Ui, uis: &UiState, ctx: &mut FrameCtx, r: Rect) {
     title(ui, r, "Set Root Password");
     let shake = shake_offset(ctx.time, uis.overlay_shake_t);
+    let shaking = shake.abs() > 0.1;
     ui.text("New password", r.x + shake, r.y + 34.0, 12.0, INK_MUTED);
-    widgets::jidu_field(ui, uis, Rect::new(r.x + shake, r.y + 56.0, r.w, 44.0), &uis.root_pw, "", FieldId::RootPw, true, false);
+    widgets::jidu_field_ex(ui, uis, Rect::new(r.x + shake, r.y + 56.0, r.w, 44.0), &uis.root_pw, "", FieldId::RootPw, true, false, shaking, false);
     overlay_err_text(ui, uis, r);
     actions(ui, uis, r, "Set", FIBER_BLUE, Action::ConfirmRootPw, true);
 }
 
-fn update_dialog(ui: &mut Ui, st: &AppState, uis: &UiState, r: Rect) {
-    match &st.update_state {
-        UpdateState::Downloading { tag, progress, downloaded, total } => {
+fn update_dialog(ui: &mut Ui, upd: &UpdateState, uis: &UiState, r: Rect) {
+    match upd {
+        UpdateState::Downloading { tag, downloaded, total, .. } => {
             title(ui, r, &format!("Downloading {tag}"));
-            widgets::progress(ui, Rect::new(r.x, r.y + 38.0, r.w, 8.0), *progress, FIBER_BLUE);
+            let prog = uis.anim_dl_prog.clamp(0.0, 1.0);
+            widgets::progress(ui, Rect::new(r.x, r.y + 38.0, r.w, 8.0), prog, FIBER_BLUE);
             let left = if *total > 0 {
                 format!("{} / {}", fmt_bytes(*downloaded), fmt_bytes(*total))
             } else {
                 fmt_bytes(*downloaded)
             };
             ui.text(&left, r.x, r.y + 58.0, 12.0, INK_MUTED);
-            ui.text_r(&format!("{}%", (progress * 100.0).round() as i32), r.right(), r.y + 58.0, 12.0, FIBER_BLUE);
+            ui.text_r_sb(&format!("{}%", (prog * 100.0).round() as i32), r.right(), r.y + 58.0, 12.0, FIBER_BLUE);
             let cw = widgets::jidu_pill_width("Cancel", false).max(86.0);
             widgets::jidu_pill_rect(ui, uis, Rect::new(r.right() - cw, r.bottom() - 36.0, cw, 36.0), "Cancel", None, SYSTEM_RED, false, false, false, true, Action::UpdateCancel);
         }
