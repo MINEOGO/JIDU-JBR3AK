@@ -1,8 +1,7 @@
 use super::action::{Action, FieldId};
 use super::draw::*;
-use super::icons::Icon;
-use super::state::{FrameCtx, UiState};
-use super::widgets::{self, BtnKind};
+use super::state::{shake_offset, FrameCtx, UiState};
+use super::widgets;
 use crate::app::AppState;
 use crate::models::{fmt_bytes, UpdateState};
 
@@ -24,134 +23,137 @@ pub fn active(st: &AppState) -> bool {
         )
 }
 
-pub fn draw(ui: &mut Ui, st: &AppState, uis: &UiState, _ctx: &mut FrameCtx) {
+pub fn draw(ui: &mut Ui, st: &AppState, uis: &UiState, ctx: &mut FrameCtx) {
+    if !active(st) && uis.overlay_t < 0.01 {
+        return;
+    }
     if st.ssh_pass_prompt {
-        modal(ui, 380.0, 196.0, |ui, r| ssh_password(ui, st, uis, r));
+        modal(ui, uis, 400.0, 200.0, |ui, r| ssh_password(ui, st, uis, ctx, r));
     } else if let Some(dev) = &st.speed_target {
-        sheet(ui, 400.0, 404.0, |ui, r| speed_limit(ui, st, dev, r));
+        sheet(ui, uis, 420.0, 344.0, |ui, r| speed_limit(ui, uis, dev, r));
     } else if let Some(dev) = &st.detail_device {
-        sheet(ui, 392.0, 286.0, |ui, r| device_detail(ui, st, dev, r));
+        sheet(ui, uis, 420.0, 240.0, |ui, r| device_detail(ui, st, uis, dev, r));
     } else if st.show_block_dialog {
-        sheet(ui, 376.0, 306.0, |ui, r| block_dialog(ui, uis, r));
+        sheet(ui, uis, 420.0, 274.0, |ui, r| block_dialog(ui, uis, ctx, r));
     } else if st.show_fwd_dialog {
-        sheet(ui, 396.0, 392.0, |ui, r| forward_dialog(ui, uis, r));
+        sheet(ui, uis, 420.0, 352.0, |ui, r| forward_dialog(ui, uis, ctx, r));
     } else if st.show_redir_dialog {
-        sheet(ui, 396.0, 430.0, |ui, r| redirect_dialog(ui, uis, r));
-    } else if let Some((is_nat, rule)) = &st.pending_delete_fw {
-        let _ = is_nat;
-        modal(ui, 380.0, 190.0, |ui, r| delete_confirm(ui, rule, r));
+        sheet(ui, uis, 420.0, 400.0, |ui, r| redirect_dialog(ui, uis, ctx, r));
+    } else if let Some((_is_nat, rule)) = &st.pending_delete_fw {
+        modal(ui, uis, 400.0, 186.0, |ui, r| delete_confirm(ui, uis, rule, r));
     } else if let Some((path, content)) = &st.editing_file {
-        let h = (ui.vh - ui.top_inset - ui.bottom_inset - 48.0).clamp(320.0, 540.0);
-        editor(ui, st, uis, path, content, h);
+        modal(ui, uis, 440.0, 386.0, |ui, r| editor(ui, uis, path, content, r));
     } else if let Some(entry) = &st.props_entry {
-        sheet(ui, 396.0, 356.0, |ui, r| properties(ui, entry, r));
+        sheet(ui, uis, 420.0, 306.0, |ui, r| properties(ui, uis, entry, r));
     } else if st.confirm_reboot {
-        modal(ui, 380.0, 204.0, |ui, r| reboot_confirm(ui, r));
+        modal(ui, uis, 400.0, 186.0, |ui, r| reboot_confirm(ui, uis, r));
     } else if st.show_root_pw_dialog {
-        modal(ui, 380.0, 196.0, |ui, r| root_password(ui, uis, r));
+        modal(ui, uis, 400.0, 200.0, |ui, r| root_password(ui, uis, ctx, r));
     } else if matches!(
         st.update_state,
         UpdateState::Downloading { .. } | UpdateState::Ready { .. } | UpdateState::Failed(_)
     ) {
         let h = match &st.update_state {
-            UpdateState::Downloading { .. } => 206.0,
-            UpdateState::Ready { .. } => 226.0,
-            _ => 222.0,
+            UpdateState::Downloading { .. } => 180.0,
+            UpdateState::Ready { .. } => 176.0,
+            _ => 176.0,
         };
-        modal(ui, 390.0, h, |ui, r| update_dialog(ui, st, r));
+        modal(ui, uis, 400.0, h, |ui, r| update_dialog(ui, st, uis, r));
     }
 }
 
-fn scrim(ui: &mut Ui) {
+fn scrim(ui: &mut Ui, uis: &UiState) {
+    let t = uis.overlay_t.clamp(0.0, 1.0);
     let full = Rect::new(0.0, 0.0, ui.vw, ui.vh);
-    ui.rect(full, 0.0, 0xAD000000);
+    ui.rect(full, 0.0, with_alpha(0xFF000000, 0.68 * t));
     ui.hit(Action::DismissOverlay, full);
 }
 
-fn modal<F: FnOnce(&mut Ui, Rect)>(ui: &mut Ui, max_w: f32, h: f32, f: F) {
-    scrim(ui);
+fn modal<F: FnOnce(&mut Ui, Rect)>(ui: &mut Ui, uis: &UiState, max_w: f32, h: f32, f: F) {
+    scrim(ui, uis);
+    let t = uis.overlay_t.clamp(0.0, 1.0);
+    let scale = 0.90 + 0.10 * t;
     let w = (ui.vw - 40.0).min(max_w).max(240.0);
     let x = (ui.vw - w) * 0.5;
-    let y = ((ui.vh - h) * 0.5).max(ui.top_inset + 12.0);
+    let y = ((ui.vh - h) * 0.5).max(ui.top_inset + 24.0);
     let r = Rect::new(x, y, w, h);
-    ui.blur_shaped(r, 14.0, 0x6610141C, 22.0, false);
-    ui.rect(r, 22.0, 0xFA101218);
-    ui.stroke(r, 22.0, BORDER_STRONG, 0.9);
-    ui.hit(Action::None, r);
-    f(ui, r.inset(18.0, 18.0));
+    let cx = r.x + r.w * 0.5;
+    let cy = r.y + r.h * 0.5;
+    ui.with_xform(cx, cy, scale, t, |ui| {
+        ui.rect(r, 20.0, SURFACE1);
+        ui.stroke(r, 20.0, BORDER_STRONG, 0.9);
+        ui.hit(Action::None, r);
+        f(ui, r.inset(18.0, 18.0));
+    });
 }
 
-fn sheet<F: FnOnce(&mut Ui, Rect)>(ui: &mut Ui, max_w: f32, h: f32, f: F) {
-    scrim(ui);
+fn sheet<F: FnOnce(&mut Ui, Rect)>(ui: &mut Ui, uis: &UiState, max_w: f32, h: f32, f: F) {
+    scrim(ui, uis);
+    let t = uis.overlay_t.clamp(0.0, 1.0);
     let w = (ui.vw - 20.0).min(max_w).max(260.0);
     let x = (ui.vw - w) * 0.5;
     let bottom = ui.vh - ui.bottom_inset - 12.0;
     let hh = h.min(ui.vh - ui.top_inset - 24.0);
-    let y = bottom - hh;
+    let slide = (1.0 - t) * (hh * 0.5) + uis.sheet_snap_y;
+    let y = bottom - hh + slide;
+    let rad = if uis.sheet_drag_y > 12.0 { 28.0 } else { 20.0 };
     let r = Rect::new(x, y, w, hh);
-    ui.blur_shaped(r, 16.0, 0x7010141C, 26.0, false);
-    ui.rect(r, 26.0, 0xFF101218);
-    ui.stroke(r, 26.0, BORDER_STRONG, 0.9);
-    ui.rect(Rect::new(r.x + r.w * 0.5 - 19.0, y + 9.0, 38.0, 4.0), 2.0, 0x45FFFFFF);
-    ui.hit(Action::None, r);
-    f(ui, r.inset(18.0, 18.0));
+    ui.with_alpha(t, |ui| {
+        ui.rect(r, rad, SURFACE1);
+        ui.stroke(r, rad, BORDER_STRONG, 0.9);
+        ui.rect(Rect::new(r.x + r.w * 0.5 - 19.0, y + 11.0, 38.0, 4.0), 2.0, 0x45FFFFFF);
+        ui.hit(Action::None, r);
+        ui.hit(Action::SheetHandle, Rect::new(r.x, r.y, r.w, 34.0));
+        f(ui, Rect::new(r.x + 18.0, r.y + 24.0, r.w - 36.0, r.h - 42.0));
+    });
 }
 
 fn title(ui: &mut Ui, r: Rect, text: &str) {
-    ui.text(text, r.x, r.y, 16.0, INK_PRIMARY);
+    ui.ellipsized(text, r.x, r.y, r.w, 16.0, INK_PRIMARY);
 }
 
-fn actions(ui: &mut Ui, r: Rect, primary: &str, kind: BtnKind, primary_action: Action, enabled: bool) {
-    let bw = 104.0;
-    let ph = 42.0;
-    let py = r.bottom() - ph;
-    widgets::button(ui, Rect::new(r.right() - bw, py, bw, ph), primary, primary_action, kind, enabled);
-    widgets::button(ui, Rect::new(r.right() - bw * 2.0 - 8.0, py, bw, ph), "Cancel", Action::DismissOverlay, BtnKind::Surface, true);
+fn actions(ui: &mut Ui, uis: &UiState, r: Rect, primary: &str, tint: u32, primary_action: Action, enabled: bool) {
+    let pw = widgets::jidu_pill_width(primary, false).max(88.0);
+    let cw = widgets::jidu_pill_width("Cancel", false).max(82.0);
+    let py = r.bottom() - 36.0;
+    widgets::jidu_pill_rect(ui, uis, Rect::new(r.right() - pw, py, pw, 36.0), primary, None, tint, true, false, false, enabled, primary_action);
+    widgets::jidu_pill_rect(ui, uis, Rect::new(r.right() - pw - 8.0 - cw, py, cw, 36.0), "Cancel", None, INK_MUTED, false, false, false, true, Action::DismissOverlay);
 }
 
-fn ssh_password(ui: &mut Ui, st: &AppState, uis: &UiState, r: Rect) {
+fn ssh_password(ui: &mut Ui, st: &AppState, uis: &UiState, ctx: &mut FrameCtx, r: Rect) {
     title(ui, r, "SSH Password Required");
-    ui.text("Root password", r.x, r.y + 38.0, 11.0, INK_MUTED);
-    let field = Rect::new(r.x, r.y + 56.0, r.w, 44.0);
-    if st.ssh_pass_draft.is_empty() {
-        ui.ellipsized("Enter root password", r.x + 13.0, field.y + 13.0, field.w - 26.0, 14.0, INK_DIM);
-    } else {
-        let shown = "•".repeat(st.ssh_pass_draft.chars().count());
-        ui.ellipsized(&shown, r.x + 13.0, field.y + 13.0, field.w - 26.0, 14.0, INK_PRIMARY);
-    }
-    ui.rect(field, 11.0, SURFACE2);
-    let focused = uis.focus == Some(FieldId::SshPassDraft);
-    ui.stroke(field, 11.0, if focused { 0xCC2F81F7 } else { BORDER_HAIR }, if focused { 1.3 } else { 0.8 });
-    if focused && uis.blink_on {
-        let w = text_width(&"•".repeat(st.ssh_pass_draft.chars().count()), 14.0).min(field.w - 28.0);
-        ui.rect(Rect::new(field.x + 14.0 + w + 1.5, field.y + 13.0, 1.6, 18.0), 0.8, FIBER_BLUE);
-    }
-    ui.hit(Action::Focus(FieldId::SshPassDraft), field);
-    let row = Rect::new(r.x, r.bottom() - 42.0, r.w, 42.0);
-    widgets::button(ui, Rect::new(row.right() - 104.0, row.y, 104.0, 42.0), "Connect", Action::SshPassSubmit, BtnKind::Primary, !st.ssh_pass_draft.is_empty());
-    widgets::button(ui, Rect::new(row.right() - 216.0, row.y, 104.0, 42.0), "Cancel", Action::SshPassCancel, BtnKind::Surface, true);
+    let shake = shake_offset(ctx.time, uis.term_shake_t);
+    ui.text("Root password", r.x + shake, r.y + 34.0, 12.0, INK_MUTED);
+    widgets::jidu_field(ui, uis, Rect::new(r.x + shake, r.y + 56.0, r.w, 44.0), &st.ssh_pass_draft, "Enter root password", FieldId::SshPassDraft, true, false);
+    let py = r.bottom() - 36.0;
+    let cw = widgets::jidu_pill_width("Connect", false).max(94.0);
+    let xw = widgets::jidu_pill_width("Cancel", false).max(82.0);
+    widgets::jidu_pill_rect(ui, uis, Rect::new(r.right() - cw, py, cw, 36.0), "Connect", None, FIBER_BLUE, true, false, false, !st.ssh_pass_draft.is_empty(), Action::SshPassSubmit);
+    widgets::jidu_pill_rect(ui, uis, Rect::new(r.right() - cw - 8.0 - xw, py, xw, 36.0), "Cancel", None, INK_MUTED, false, false, false, true, Action::SshPassCancel);
 }
 
-fn speed_limit(ui: &mut Ui, st: &AppState, dev: &crate::models::DeviceInfo, r: Rect) {
-    let _ = st;
+fn speed_limit(ui: &mut Ui, uis: &UiState, dev: &crate::models::DeviceInfo, r: Rect) {
     title(ui, r, &format!("Limit Speed • {}", dev.name));
-    let rates = [
-        ("Unlimited", "0"),
-        ("1 Mbps", "125kb/s"),
-        ("5 Mbps", "625kb/s"),
-        ("10 Mbps", "1250kb/s"),
-        ("25 Mbps", "3125kb/s"),
-    ];
+    let rates = ["Unlimited", "1 Mbps", "5 Mbps", "10 Mbps", "25 Mbps"];
     let mut y = r.y + 34.0;
-    for (i, (lbl, rate)) in rates.iter().enumerate() {
-        let br = Rect::new(r.x, y, r.w, 44.0);
-        let kind = if i == 0 { BtnKind::Success } else { BtnKind::Amber };
-        widgets::button(ui, br, &format!("{lbl}  •  {rate}"), Action::ChooseSpeed(i), kind, true);
-        y += 50.0;
+    for (i, lbl) in rates.iter().enumerate() {
+        widgets::jidu_pill_rect(
+            ui,
+            uis,
+            Rect::new(r.x, y, r.w, 36.0),
+            lbl,
+            None,
+            if i == 0 { ROOT_GREEN } else { WARM_AMBER },
+            true,
+            false,
+            false,
+            true,
+            Action::ChooseSpeed(i),
+        );
+        y += 44.0;
     }
-    let _ = y;
-    let cr = Rect::new(r.right() - 104.0, r.bottom() - 42.0, 104.0, 42.0);
-    widgets::button(ui, cr, "Close", Action::CloseDetail, BtnKind::Surface, true);
+    let cw = widgets::jidu_pill_width("Close", false).max(80.0);
+    widgets::jidu_pill_rect(ui, uis, Rect::new(r.right() - cw, r.bottom() - 36.0, cw, 36.0), "Close", None, INK_MUTED, false, false, false, true, Action::CloseDetail);
 }
 
 fn detail_kv(ui: &mut Ui, r: Rect, y: f32, k: &str, v: &str, value_w: f32) {
@@ -159,100 +161,88 @@ fn detail_kv(ui: &mut Ui, r: Rect, y: f32, k: &str, v: &str, value_w: f32) {
     ui.ellipsized_r(v, r.right(), y, value_w, 12.0, INK_PRIMARY);
 }
 
-fn device_detail(ui: &mut Ui, st: &AppState, dev: &crate::models::DeviceInfo, r: Rect) {
+fn device_detail(ui: &mut Ui, st: &AppState, uis: &UiState, dev: &crate::models::DeviceInfo, r: Rect) {
     ui.text(&dev.name, r.x, r.y, 17.0, INK_PRIMARY);
-    let mut y = r.y + 38.0;
+    let mut y = r.y + 34.0;
     detail_kv(ui, r, y, "IP Address", &dev.ip, r.w - 108.0);
-    y += 30.0;
+    y += 28.0;
     detail_kv(ui, r, y, "MAC Address", &dev.mac, r.w - 108.0);
-    y += 30.0;
+    y += 28.0;
     let hist = st.device_history.get(&dev.mac).map(|s| s.as_str()).unwrap_or("Active");
     detail_kv(ui, r, y, "History", hist, r.w - 108.0);
-    let by = r.bottom() - 44.0;
+    let by = r.bottom() - 36.0;
     let bw = (r.w - 8.0) * 0.5;
-    widgets::button(ui, Rect::new(r.x, by, bw, 44.0), "Speed Limit", Action::DeviceLimit(dev.mac.clone()), BtnKind::Amber, true);
-    widgets::button(ui, Rect::new(r.x + bw + 8.0, by, bw, 44.0), "Copy MAC", Action::CopyDetailMac, BtnKind::Blue, true);
+    widgets::jidu_pill_rect(ui, uis, Rect::new(r.x, by, bw, 36.0), "Speed Limit", None, WARM_AMBER, true, false, false, true, Action::DeviceLimit(dev.mac.clone()));
+    widgets::jidu_pill_rect(ui, uis, Rect::new(r.x + bw + 8.0, by, bw, 36.0), "Copy MAC", None, FIBER_BLUE, false, false, false, true, Action::CopyDetailMac);
 }
 
-fn field_label(ui: &mut Ui, r: Rect, y: f32, label: &str, value: &str, placeholder: &str, id: FieldId, uis: &UiState) -> f32 {
-    ui.text(label, r.x, y, 11.0, INK_MUTED);
-    let fr = Rect::new(r.x, y + 18.0, r.w, 42.0);
-    widgets::field(ui, fr, value, placeholder, uis.focus == Some(id), id, false, false, uis.blink_on);
+fn field_label(ui: &mut Ui, uis: &UiState, r: Rect, y: f32, label: &str, value: &str, placeholder: &str, id: FieldId) -> f32 {
+    ui.text(label, r.x, y, 12.0, INK_MUTED);
+    let fr = Rect::new(r.x, y + 20.0, r.w, 44.0);
+    widgets::jidu_field(ui, uis, fr, value, placeholder, id, false, false);
     fr.bottom()
 }
 
-fn block_dialog(ui: &mut Ui, uis: &UiState, r: Rect) {
+fn block_dialog(ui: &mut Ui, uis: &UiState, _ctx: &mut FrameCtx, r: Rect) {
     title(ui, r, "Block IP / Port");
-    let y1 = field_label(ui, r, r.y + 36.0, "IP Address", &uis.block_ip, "192.168.31.50", FieldId::BlockIp, uis);
-    let _ = field_label(ui, r, y1 + 12.0, "Port (optional)", &uis.block_port, "443", FieldId::BlockPort, uis);
-    actions(ui, r, "Block", BtnKind::Danger, Action::ConfirmBlockIp, !uis.block_ip.trim().is_empty());
+    let y1 = field_label(ui, uis, r, r.y + 32.0, "IP Address", &uis.block_ip, "192.168.31.50", FieldId::BlockIp);
+    let _ = field_label(ui, uis, r, y1 + 12.0, "Port (optional)", &uis.block_port, "443", FieldId::BlockPort);
+    actions(ui, uis, r, "Block", SYSTEM_RED, Action::ConfirmBlockIp, !uis.block_ip.trim().is_empty());
 }
 
-fn forward_dialog(ui: &mut Ui, uis: &UiState, r: Rect) {
+fn forward_dialog(ui: &mut Ui, uis: &UiState, _ctx: &mut FrameCtx, r: Rect) {
     title(ui, r, "Add Port Forward (TCP)");
-    let y1 = field_label(ui, r, r.y + 34.0, "External port", &uis.fwd_ext, "8080", FieldId::ForwardExt, uis);
-    let y2 = field_label(ui, r, y1 + 8.0, "Internal IP", &uis.fwd_ip, "192.168.31.100", FieldId::ForwardIp, uis);
-    let _ = field_label(ui, r, y2 + 8.0, "Internal port", &uis.fwd_port, "80", FieldId::ForwardPort, uis);
+    let y1 = field_label(ui, uis, r, r.y + 32.0, "External port", &uis.fwd_ext, "8080", FieldId::ForwardExt);
+    let y2 = field_label(ui, uis, r, y1 + 10.0, "Internal IP", &uis.fwd_ip, "192.168.31.100", FieldId::ForwardIp);
+    let _ = field_label(ui, uis, r, y2 + 10.0, "Internal port", &uis.fwd_port, "80", FieldId::ForwardPort);
     let enabled = !uis.fwd_ext.trim().is_empty() && !uis.fwd_ip.trim().is_empty() && !uis.fwd_port.trim().is_empty();
-    actions(ui, r, "Add", BtnKind::Primary, Action::ConfirmForward, enabled);
+    actions(ui, uis, r, "Add", FIBER_BLUE, Action::ConfirmForward, enabled);
 }
 
-fn redirect_dialog(ui: &mut Ui, uis: &UiState, r: Rect) {
+fn redirect_dialog(ui: &mut Ui, uis: &UiState, _ctx: &mut FrameCtx, r: Rect) {
     title(ui, r, "Add Traffic Redirect");
-    let y1 = field_label(ui, r, r.y + 32.0, "ALL or device IP", &uis.redir_src, "ALL", FieldId::RedirectSrc, uis);
-    let y2 = field_label(ui, r, y1 + 6.0, "Source port (80/53/443)", &uis.redir_port, "80", FieldId::RedirectPort, uis);
-    let y3 = field_label(ui, r, y2 + 6.0, "URL or IP:port", &uis.redir_dst, "https://example.com", FieldId::RedirectDst, uis);
+    let y1 = field_label(ui, uis, r, r.y + 32.0, "ALL or device IP", &uis.redir_src, "ALL", FieldId::RedirectSrc);
+    let y2 = field_label(ui, uis, r, y1 + 8.0, "Source port (80/53/443)", &uis.redir_port, "80", FieldId::RedirectPort);
+    let y3 = field_label(ui, uis, r, y2 + 8.0, "URL or IP:port", &uis.redir_dst, "https://example.com", FieldId::RedirectDst);
     ui.para(
         "HTTPS (443) redirects show a TLS warning unless the destination serves a trusted cert.",
         r.x,
-        y3 + 8.0,
+        y3 + 10.0,
         r.w,
         11.0,
         15.0,
         WARM_AMBER,
     );
-    actions(ui, r, "Apply", BtnKind::Amber, Action::ConfirmRedirect, !uis.redir_dst.trim().is_empty());
+    actions(ui, uis, r, "Apply", WARM_AMBER, Action::ConfirmRedirect, !uis.redir_dst.trim().is_empty());
 }
 
-fn delete_confirm(ui: &mut Ui, rule: &str, r: Rect) {
+fn delete_confirm(ui: &mut Ui, uis: &UiState, rule: &str, r: Rect) {
     title(ui, r, "Delete Firewall Rule?");
     let lines = wrap_text(rule, 11.0, r.w);
-    let mut y = r.y + 38.0;
+    let mut y = r.y + 34.0;
     for l in lines.iter().take(3) {
         ui.ellipsized(l, r.x, y, r.w, 11.0, INK_MUTED);
         y += 16.0;
     }
-    actions(ui, r, "Delete", BtnKind::Danger, Action::ConfirmDeleteRule, true);
+    actions(ui, uis, r, "Delete", SYSTEM_RED, Action::ConfirmDeleteRule, true);
 }
 
-fn editor(ui: &mut Ui, st: &AppState, uis: &UiState, path: &str, content: &str, h: f32) {
-    scrim(ui);
-    let w = (ui.vw - 24.0).min(520.0).max(280.0);
-    let x = (ui.vw - w) * 0.5;
-    let y = ((ui.vh - h) * 0.5).max(ui.top_inset + 12.0);
-    let r = Rect::new(x, y, w, h);
-    ui.blur_shaped(r, 14.0, 0x6610141C, 22.0, false);
-    ui.rect(r, 22.0, 0xFF101218);
-    ui.stroke(r, 22.0, BORDER_STRONG, 0.9);
-    ui.hit(Action::None, r);
-    let ir = r.inset(14.0, 14.0);
-    ui.ellipsized(path, ir.x, ir.y + 2.0, ir.w, 13.0, INK_PRIMARY);
-    widgets::icon_button(ui, ir.right() - 34.0, ir.y - 4.0, 34.0, Icon::Close, INK_MUTED, None, Action::EditorClose);
-    let box_r = Rect::new(ir.x, ir.y + 34.0, ir.w, ir.h - 34.0 - 54.0);
+fn editor(ui: &mut Ui, uis: &UiState, path: &str, content: &str, r: Rect) {
+    ui.ellipsized(path, r.x, r.y, r.w, 13.0, INK_PRIMARY);
+    let box_r = Rect::new(r.x, r.y + 28.0, r.w, 250.0);
     ui.rect(box_r, 12.0, CONSOLE);
     let focused = uis.focus == Some(FieldId::Editor);
-    ui.stroke(box_r, 12.0, if focused { 0x992F81F7 } else { BORDER_HAIR }, if focused { 1.2 } else { 0.8 });
-    let inner = box_r.inset(10.0, 8.0);
+    ui.stroke(box_r, 12.0, if focused { FIBER_BLUE } else { BORDER_HAIR }, 0.8);
+    let inner = box_r.inset(10.0, 10.0);
     let lines = wrap_text(content, 11.0, inner.w - 4.0);
     let lh = 16.0;
     let total = lines.len() as f32 * lh;
-    let max_scroll = (total - inner.h).max(0.0);
-    let off = max_scroll;
+    let off = (total - inner.h).max(0.0);
     ui.with_clip(inner, |ui| {
         let mut ly = inner.y - off;
         for line in &lines {
             if ly + lh >= inner.y - lh && ly <= inner.bottom() + lh {
-                ui.text(line, inner.x, ly, 11.0, 0xFFE2E8F0);
+                ui.text(line, inner.x, ly, 11.0, INK_PRIMARY);
             }
             ly += lh;
         }
@@ -264,15 +254,16 @@ fn editor(ui: &mut Ui, st: &AppState, uis: &UiState, path: &str, content: &str, 
         }
     });
     ui.hit(Action::Focus(FieldId::Editor), box_r);
-    let _ = st;
-    let by = ir.bottom() - 44.0;
-    widgets::button(ui, Rect::new(ir.right() - 104.0, by, 104.0, 44.0), "Save", Action::EditorSave, BtnKind::Primary, true);
-    widgets::button(ui, Rect::new(ir.right() - 216.0, by, 104.0, 44.0), "Close", Action::EditorClose, BtnKind::Surface, true);
+    let by = r.bottom() - 36.0;
+    let sw = widgets::jidu_pill_width("Save", false).max(86.0);
+    let cw = widgets::jidu_pill_width("Close", false).max(82.0);
+    widgets::jidu_pill_rect(ui, uis, Rect::new(r.right() - sw, by, sw, 36.0), "Save", None, FIBER_BLUE, true, false, false, true, Action::EditorSave);
+    widgets::jidu_pill_rect(ui, uis, Rect::new(r.right() - sw - 8.0 - cw, by, cw, 36.0), "Close", None, INK_MUTED, false, false, false, true, Action::EditorClose);
 }
 
-fn properties(ui: &mut Ui, entry: &crate::models::FileEntry, r: Rect) {
+fn properties(ui: &mut Ui, uis: &UiState, entry: &crate::models::FileEntry, r: Rect) {
     title(ui, r, &format!("Properties • {}", ellipsize(&entry.name, 16.0, r.w)));
-    let mut y = r.y + 38.0;
+    let mut y = r.y + 34.0;
     let rows = [
         ("Path", entry.path.clone()),
         ("Size", if entry.is_dir { "Directory".to_string() } else { fmt_bytes(entry.size_bytes) }),
@@ -282,76 +273,78 @@ fn properties(ui: &mut Ui, entry: &crate::models::FileEntry, r: Rect) {
     ];
     for (k, v) in rows {
         ui.ellipsized(k, r.x, y, 92.0, 12.0, INK_MUTED);
-        ui.ellipsized_r(&v, r.right(), y, r.w - 108.0, if k == "Path" || k == "Permissions" || k == "Owner" { 11.0 } else { 12.0 }, INK_PRIMARY);
-        y += 32.0;
+        ui.ellipsized_r(&v, r.right(), y, r.w - 108.0, if k == "Path" { 11.0 } else { 12.0 }, INK_PRIMARY);
+        y += 30.0;
     }
-    widgets::button(ui, Rect::new(r.x, r.bottom() - 44.0, r.w, 44.0), "Copy Full Path", Action::CopyPropsPath, BtnKind::Primary, true);
+    widgets::jidu_pill_rect(ui, uis, Rect::new(r.x, r.bottom() - 36.0, r.w, 36.0), "Copy Full Path", None, FIBER_BLUE, true, false, false, true, Action::CopyPropsPath);
 }
 
-fn reboot_confirm(ui: &mut Ui, r: Rect) {
+fn reboot_confirm(ui: &mut Ui, uis: &UiState, r: Rect) {
     title(ui, r, "Reboot Router?");
     ui.para(
         "Active Wi-Fi and SSH sessions will disconnect briefly while the router restarts.",
         r.x,
-        r.y + 40.0,
+        r.y + 36.0,
         r.w,
         12.0,
-        18.0,
+        17.0,
         INK_MUTED,
     );
-    actions(ui, r, "Reboot", BtnKind::Danger, Action::ConfirmReboot, true);
+    actions(ui, uis, r, "Reboot", SYSTEM_RED, Action::ConfirmReboot, true);
 }
 
-fn root_password(ui: &mut Ui, uis: &UiState, r: Rect) {
+fn root_password(ui: &mut Ui, uis: &UiState, _ctx: &mut FrameCtx, r: Rect) {
     title(ui, r, "Set Root Password");
-    ui.text("New password", r.x, r.y + 38.0, 11.0, INK_MUTED);
-    let field = Rect::new(r.x, r.y + 56.0, r.w, 44.0);
-    widgets::field(ui, field, &uis.root_pw, "", uis.focus == Some(FieldId::RootPw), FieldId::RootPw, false, true, uis.blink_on);
-    let row = Rect::new(r.x, r.bottom() - 42.0, r.w, 42.0);
-    widgets::button(ui, Rect::new(row.right() - 104.0, row.y, 104.0, 42.0), "Set", Action::ConfirmRootPw, BtnKind::Primary, !uis.root_pw.is_empty());
-    widgets::button(ui, Rect::new(row.right() - 216.0, row.y, 104.0, 42.0), "Cancel", Action::DismissOverlay, BtnKind::Surface, true);
+    ui.text("New password", r.x, r.y + 34.0, 12.0, INK_MUTED);
+    widgets::jidu_field(ui, uis, Rect::new(r.x, r.y + 56.0, r.w, 44.0), &uis.root_pw, "", FieldId::RootPw, true, false);
+    actions(ui, uis, r, "Set", FIBER_BLUE, Action::ConfirmRootPw, !uis.root_pw.is_empty());
 }
 
-fn update_dialog(ui: &mut Ui, st: &AppState, r: Rect) {
+fn update_dialog(ui: &mut Ui, st: &AppState, uis: &UiState, r: Rect) {
     match &st.update_state {
         UpdateState::Downloading { tag, progress, downloaded, total } => {
             title(ui, r, &format!("Downloading {tag}"));
-            widgets::progress(ui, Rect::new(r.x, r.y + 44.0, r.w, 8.0), *progress, FIBER_BLUE);
+            widgets::progress(ui, Rect::new(r.x, r.y + 38.0, r.w, 8.0), *progress, FIBER_BLUE);
             let left = if *total > 0 {
                 format!("{} / {}", fmt_bytes(*downloaded), fmt_bytes(*total))
             } else {
                 fmt_bytes(*downloaded)
             };
-            ui.text(&left, r.x, r.y + 64.0, 12.0, INK_MUTED);
-            ui.text_r(&format!("{}%", (progress * 100.0).round() as i32), r.right(), r.y + 64.0, 12.0, FIBER_BLUE);
-            widgets::button(ui, Rect::new(r.right() - 108.0, r.bottom() - 42.0, 108.0, 42.0), "Cancel", Action::UpdateCancel, BtnKind::Danger, true);
+            ui.text(&left, r.x, r.y + 58.0, 12.0, INK_MUTED);
+            ui.text_r(&format!("{}%", (progress * 100.0).round() as i32), r.right(), r.y + 58.0, 12.0, FIBER_BLUE);
+            let cw = widgets::jidu_pill_width("Cancel", false).max(86.0);
+            widgets::jidu_pill_rect(ui, uis, Rect::new(r.right() - cw, r.bottom() - 36.0, cw, 36.0), "Cancel", None, SYSTEM_RED, false, false, false, true, Action::UpdateCancel);
         }
         UpdateState::Ready { tag, .. } => {
             title(ui, r, &format!("Update Ready ({tag})"));
             ui.para(
                 "The signed APK finished downloading and is ready to install.",
                 r.x,
-                r.y + 42.0,
+                r.y + 36.0,
                 r.w,
                 13.0,
-                19.0,
+                18.0,
                 INK_MUTED,
             );
-            let y = r.bottom() - 42.0;
-            widgets::button(ui, Rect::new(r.right() - 104.0, y, 104.0, 42.0), "Install", Action::UpdateInstall, BtnKind::Success, true);
-            widgets::button(ui, Rect::new(r.right() - 216.0, y, 104.0, 42.0), "Later", Action::UpdateLater, BtnKind::Surface, true);
+            let y = r.bottom() - 36.0;
+            let iw = widgets::jidu_pill_width("Install", false).max(88.0);
+            let lw = widgets::jidu_pill_width("Later", false).max(78.0);
+            widgets::jidu_pill_rect(ui, uis, Rect::new(r.right() - iw, y, iw, 36.0), "Install", None, ROOT_GREEN, true, false, false, true, Action::UpdateInstall);
+            widgets::jidu_pill_rect(ui, uis, Rect::new(r.right() - iw - 8.0 - lw, y, lw, 36.0), "Later", None, INK_MUTED, false, false, false, true, Action::UpdateLater);
         }
         UpdateState::Failed(msg) => {
             ui.text("Update Error", r.x, r.y, 16.0, SYSTEM_RED);
             let lines = wrap_text(msg, 12.0, r.w);
-            let mut y = r.y + 40.0;
+            let mut y = r.y + 34.0;
             for l in lines.iter().take(3) {
                 ui.ellipsized(l, r.x, y, r.w, 12.0, INK_MUTED);
                 y += 17.0;
             }
-            let by = r.bottom() - 42.0;
-            widgets::button(ui, Rect::new(r.right() - 104.0, by, 104.0, 42.0), "Retry", Action::CheckUpdates, BtnKind::Primary, true);
-            widgets::button(ui, Rect::new(r.right() - 216.0, by, 104.0, 42.0), "Dismiss", Action::UpdateDismiss, BtnKind::Surface, true);
+            let by = r.bottom() - 36.0;
+            let rw = widgets::jidu_pill_width("Retry", false).max(84.0);
+            let dw = widgets::jidu_pill_width("Dismiss", false).max(88.0);
+            widgets::jidu_pill_rect(ui, uis, Rect::new(r.right() - rw, by, rw, 36.0), "Retry", None, FIBER_BLUE, true, false, false, true, Action::CheckUpdates);
+            widgets::jidu_pill_rect(ui, uis, Rect::new(r.right() - rw - 8.0 - dw, by, dw, 36.0), "Dismiss", None, INK_MUTED, false, false, false, true, Action::UpdateDismiss);
         }
         _ => {}
     }

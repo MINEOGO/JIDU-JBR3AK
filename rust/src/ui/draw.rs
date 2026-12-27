@@ -233,6 +233,8 @@ pub struct Ui {
     pub bottom_inset: f32,
     pub translate_x: f32,
     pub translate_y: f32,
+    pub alpha_mul: f32,
+    pub scale_xform: Option<(f32, f32, f32)>,
     pub hits_enabled: bool,
     pub image: Option<(&'static str, Rect, f32)>,
 }
@@ -251,9 +253,70 @@ impl Ui {
             bottom_inset,
             translate_x: 0.0,
             translate_y: 0.0,
+            alpha_mul: 1.0,
+            scale_xform: None,
             hits_enabled: true,
             image: None,
         }
+    }
+
+    fn xf_pt(&self, x: f32, y: f32) -> (f32, f32) {
+        let px = x + self.translate_x;
+        let py = y + self.translate_y;
+        if let Some((ox, oy, s)) = self.scale_xform {
+            let wox = ox + self.translate_x;
+            let woy = oy + self.translate_y;
+            (wox + (px - wox) * s, woy + (py - woy) * s)
+        } else {
+            (px, py)
+        }
+    }
+
+    fn xf_rect(&self, r: Rect) -> Rect {
+        let (x, y) = self.xf_pt(r.x, r.y);
+        if let Some((_, _, s)) = self.scale_xform {
+            Rect::new(x, y, r.w * s, r.h * s)
+        } else {
+            Rect::new(x, y, r.w, r.h)
+        }
+    }
+
+    fn xf_scale(&self) -> f32 {
+        self.scale_xform.map(|v| v.2).unwrap_or(1.0)
+    }
+
+    fn xf_col(&self, c: u32) -> u32 {
+        if self.alpha_mul >= 0.999 {
+            c
+        } else {
+            with_alpha(c, alpha_of(c) * self.alpha_mul)
+        }
+    }
+
+    pub fn with_xform<F: FnOnce(&mut Self)>(&mut self, cx: f32, cy: f32, scale: f32, alpha: f32, f: F) {
+        let prev_a = self.alpha_mul;
+        let prev_s = self.scale_xform;
+        self.alpha_mul = (prev_a * alpha).clamp(0.0, 1.0);
+        if (scale - 1.0).abs() > 0.0005 {
+            self.scale_xform = Some(match prev_s {
+                Some((ox, oy, ps)) => {
+                    let nx = ox + (cx - ox) * ps;
+                    let ny = oy + (cy - oy) * ps;
+                    (nx, ny, ps * scale)
+                }
+                None => (cx, cy, scale),
+            });
+        }
+        f(self);
+        self.alpha_mul = prev_a;
+        self.scale_xform = prev_s;
+    }
+
+    pub fn with_alpha<F: FnOnce(&mut Self)>(&mut self, alpha: f32, f: F) {
+        let prev = self.alpha_mul;
+        self.alpha_mul = (prev * alpha).clamp(0.0, 1.0);
+        f(self);
+        self.alpha_mul = prev;
     }
 
     pub fn bg_mode(&mut self) {
@@ -276,16 +339,17 @@ impl Ui {
     }
 
     pub fn rect(&mut self, r: Rect, radius: f32, color: u32) {
-        if r.w <= 0.0 || r.h <= 0.0 || (color >> 24) == 0 {
+        let c = self.xf_col(color);
+        if r.w <= 0.0 || r.h <= 0.0 || (c >> 24) == 0 {
             return;
         }
-        let rr = Rect::new(r.x + self.translate_x, r.y + self.translate_y, r.w, r.h);
+        let rr = self.xf_rect(r);
         self.push(Draw::Rect {
             r: rr,
-            radius,
+            radius: radius * self.xf_scale(),
             rot: 0.0,
-            fill: color,
-            fill2: color,
+            fill: c,
+            fill2: c,
             border: 0,
             bw: 0.0,
             clip: self.clip_of(),
@@ -293,16 +357,17 @@ impl Ui {
     }
 
     pub fn rect_rot(&mut self, r: Rect, radius: f32, rot: f32, color: u32) {
-        if r.w <= 0.0 || r.h <= 0.0 || (color >> 24) == 0 {
+        let c = self.xf_col(color);
+        if r.w <= 0.0 || r.h <= 0.0 || (c >> 24) == 0 {
             return;
         }
-        let rr = Rect::new(r.x + self.translate_x, r.y + self.translate_y, r.w, r.h);
+        let rr = self.xf_rect(r);
         self.push(Draw::Rect {
             r: rr,
-            radius,
+            radius: radius * self.xf_scale(),
             rot,
-            fill: color,
-            fill2: color,
+            fill: c,
+            fill2: c,
             border: 0,
             bw: 0.0,
             clip: self.clip_of(),
@@ -313,13 +378,15 @@ impl Ui {
         if r.w <= 0.0 || r.h <= 0.0 {
             return;
         }
-        let rr = Rect::new(r.x + self.translate_x, r.y + self.translate_y, r.w, r.h);
+        let rr = self.xf_rect(r);
+        let c1 = self.xf_col(top);
+        let c2 = self.xf_col(bottom);
         self.push(Draw::Rect {
             r: rr,
-            radius,
+            radius: radius * self.xf_scale(),
             rot: 0.0,
-            fill: top,
-            fill2: bottom,
+            fill: c1,
+            fill2: c2,
             border: 0,
             bw: 0.0,
             clip: self.clip_of(),
@@ -327,18 +394,19 @@ impl Ui {
     }
 
     pub fn stroke(&mut self, r: Rect, radius: f32, color: u32, w: f32) {
-        if r.w <= 0.0 || r.h <= 0.0 {
+        let c = self.xf_col(color);
+        if r.w <= 0.0 || r.h <= 0.0 || (c >> 24) == 0 {
             return;
         }
-        let rr = Rect::new(r.x + self.translate_x, r.y + self.translate_y, r.w, r.h);
+        let rr = self.xf_rect(r);
         self.push(Draw::Rect {
             r: rr,
-            radius,
+            radius: radius * self.xf_scale(),
             rot: 0.0,
             fill: 0,
             fill2: 0,
-            border: color,
-            bw: w,
+            border: c,
+            bw: w * self.xf_scale(),
             clip: self.clip_of(),
         });
     }
@@ -349,19 +417,25 @@ impl Ui {
     }
 
     pub fn circle(&mut self, cx: f32, cy: f32, rad: f32, color: u32) {
-        if rad <= 0.0 || (color >> 24) == 0 {
+        let c = self.xf_col(color);
+        if rad <= 0.0 || (c >> 24) == 0 {
             return;
         }
+        let (x, y) = self.xf_pt(cx, cy);
         self.push(Draw::Circle {
-            cx: cx + self.translate_x,
-            cy: cy + self.translate_y,
-            r: rad,
-            color,
+            cx: x,
+            cy: y,
+            r: rad * self.xf_scale(),
+            color: c,
             clip: self.clip_of(),
         });
     }
 
     pub fn line(&mut self, x1: f32, y1: f32, x2: f32, y2: f32, w: f32, color: u32) {
+        let c = self.xf_col(color);
+        if (c >> 24) == 0 {
+            return;
+        }
         let dx = x2 - x1;
         let dy = y2 - y1;
         let len = (dx * dx + dy * dy).sqrt();
@@ -372,13 +446,13 @@ impl Ui {
         let cy = (y1 + y2) * 0.5;
         let r = Rect::new(cx - len * 0.5, cy - w * 0.5, len, w);
         let rot = dy.atan2(dx);
-        let rr = Rect::new(r.x + self.translate_x, r.y + self.translate_y, r.w, r.h);
+        let rr = self.xf_rect(r);
         self.push(Draw::Rect {
             r: rr,
-            radius: w * 0.5,
+            radius: w * 0.5 * self.xf_scale(),
             rot,
-            fill: color,
-            fill2: color,
+            fill: c,
+            fill2: c,
             border: 0,
             bw: 0.0,
             clip: self.clip_of(),
@@ -387,14 +461,16 @@ impl Ui {
 
     pub fn text(&mut self, text: &str, x: f32, y: f32, size: f32, color: u32) -> f32 {
         let w = text_width(text, size);
-        if text.is_empty() || (color >> 24) == 0 {
+        let c = self.xf_col(color);
+        if text.is_empty() || (c >> 24) == 0 {
             return w;
         }
+        let (px, py) = self.xf_pt(x, y);
         self.push(Draw::Text {
-            x: x + self.translate_x,
-            y: y + self.translate_y,
-            size,
-            color,
+            x: px,
+            y: py,
+            size: size * self.xf_scale(),
+            color: c,
             text: text.to_string(),
             align: 0,
             clip: self.clip_of(),
@@ -403,11 +479,16 @@ impl Ui {
     }
 
     pub fn text_c(&mut self, text: &str, cx: f32, y: f32, size: f32, color: u32) {
+        let c = self.xf_col(color);
+        if text.is_empty() || (c >> 24) == 0 {
+            return;
+        }
+        let (px, py) = self.xf_pt(cx, y);
         self.push(Draw::Text {
-            x: cx + self.translate_x,
-            y: y + self.translate_y,
-            size,
-            color,
+            x: px,
+            y: py,
+            size: size * self.xf_scale(),
+            color: c,
             text: text.to_string(),
             align: 1,
             clip: self.clip_of(),
@@ -415,11 +496,16 @@ impl Ui {
     }
 
     pub fn text_r(&mut self, text: &str, rx: f32, y: f32, size: f32, color: u32) {
+        let c = self.xf_col(color);
+        if text.is_empty() || (c >> 24) == 0 {
+            return;
+        }
+        let (px, py) = self.xf_pt(rx, y);
         self.push(Draw::Text {
-            x: rx + self.translate_x,
-            y: y + self.translate_y,
-            size,
-            color,
+            x: px,
+            y: py,
+            size: size * self.xf_scale(),
+            color: c,
             text: text.to_string(),
             align: 2,
             clip: self.clip_of(),
@@ -437,10 +523,11 @@ impl Ui {
     }
 
     pub fn wheel(&mut self, cx: f32, cy: f32, r: f32, hue: f32, sat: f32) {
+        let (px, py) = self.xf_pt(cx, cy);
         self.push(Draw::Wheel {
-            cx: cx + self.translate_x,
-            cy: cy + self.translate_y,
-            r,
+            cx: px,
+            cy: py,
+            r: r * self.xf_scale(),
             hue,
             sat,
             clip: self.clip_of(),
@@ -455,11 +542,12 @@ impl Ui {
         if r.w <= 0.0 || r.h <= 0.0 {
             return;
         }
+        let rr = self.xf_rect(r);
         self.push(Draw::Blur {
-            r: Rect::new(r.x + self.translate_x, r.y + self.translate_y, r.w, r.h),
+            r: rr,
             radius,
-            tint,
-            corner,
+            tint: self.xf_col(tint),
+            corner: corner * self.xf_scale(),
             fade_bottom,
         });
     }
@@ -498,7 +586,7 @@ impl Ui {
 
     pub fn with_clip<F: FnOnce(&mut Self)>(&mut self, rect: Rect, f: F) {
         let prev = self.clip;
-        let rr = Rect::new(rect.x + self.translate_x, rect.y + self.translate_y, rect.w, rect.h);
+        let rr = self.xf_rect(rect);
         self.clip = Some(match prev {
             Some(p) => p.intersect(&rr),
             None => rr,

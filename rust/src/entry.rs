@@ -57,6 +57,8 @@ struct Root {
     frames: u32,
     cpu_ms: f32,
     log_failures: u32,
+    last_insets: (f32, f32, bool),
+    last_insets_t: Instant,
 }
 
 impl Root {
@@ -81,16 +83,42 @@ impl Root {
             frames: 0,
             cpu_ms: 0.0,
             log_failures: 0,
+            last_insets: (0.0, 0.0, false),
+            last_insets_t: Instant::now() - Duration::from_secs(1),
         }
     }
 
-    fn insets_px(&self) -> (f32, f32) {
+    fn insets_px(&self) -> (f32, f32, bool) {
+        #[cfg(feature = "android-app")]
+        if let Some(got) = AndroidPlatform::window_insets_px() {
+            return got;
+        }
         if let Some(a) = &self.android_app {
             if let Some(r) = a.window_insets(winit::platform::android::activity::InsetType::SystemBars) {
-                return (r.top.max(0) as f32, r.bottom.max(0) as f32);
+                return (r.top.max(0) as f32, r.bottom.max(0) as f32, false);
             }
         }
-        (0.0, 0.0)
+        (0.0, 0.0, false)
+    }
+
+    fn sync_insets(&mut self) -> bool {
+        let cur = self.insets_px();
+        self.last_insets_t = Instant::now();
+        if (cur.0 - self.last_insets.0).abs() > 0.5
+            || (cur.1 - self.last_insets.1).abs() > 0.5
+            || cur.2 != self.last_insets.2
+        {
+            self.last_insets = cur;
+            let scale = self.scale();
+            let lw = self.width_px as f32 / scale;
+            let lh = self.height_px as f32 / scale;
+            if let Some(app) = &mut self.app {
+                app.resize(lw, lh, cur.0 / scale, cur.1 / scale, scale);
+                app.uis.ime_visible = cur.2;
+            }
+            return true;
+        }
+        false
     }
 
     fn ensure_app(&mut self) -> Result<(), String> {
@@ -118,13 +146,16 @@ impl Root {
     fn apply_size(&mut self, w: u32, h: u32) {
         self.width_px = w.max(1);
         self.height_px = h.max(1);
-        let (top, bottom) = self.insets_px();
+        let ins = self.insets_px();
+        self.last_insets = ins;
+        self.last_insets_t = Instant::now();
         if let (Some(app), Some(view)) = (&mut self.app, &mut self.view) {
             let scale = view.window.scale_factor() as f32;
             let scale = if scale.is_finite() && scale > 0.05 { scale } else { 1.0 };
             let lw = self.width_px as f32 / scale;
             let lh = self.height_px as f32 / scale;
-            app.resize(lw, lh, top / scale, bottom / scale, scale);
+            app.resize(lw, lh, ins.0 / scale, ins.1 / scale, scale);
+            app.uis.ime_visible = ins.2;
             view.renderer.resize(self.width_px, self.height_px);
             view.window.request_redraw();
         }
@@ -238,6 +269,8 @@ impl ApplicationHandler<()> for Root {
             }
         };
         let size = window.inner_size();
+        #[cfg(feature = "android-app")]
+        AndroidPlatform::enable_high_refresh_rate();
         self.view = Some(View { window, renderer });
         self.apply_size(size.width, size.height);
         self.last_tick = Instant::now();
@@ -437,6 +470,9 @@ impl ApplicationHandler<()> for Root {
                 if let Some(app) = &mut self.app {
                     app.state.is_app_foreground = focused;
                 }
+                if focused {
+                    self.sync_insets();
+                }
                 if let Some(view) = &self.view {
                     view.window.request_redraw();
                 }
@@ -461,6 +497,11 @@ impl ApplicationHandler<()> for Root {
         let now = Instant::now();
         let dt = (now - self.last_tick).as_secs_f32().clamp(0.0, 0.1);
         self.last_tick = now;
+        let insets_changed = if self.last_insets_t.elapsed() >= Duration::from_millis(140) {
+            self.sync_insets()
+        } else {
+            false
+        };
         let (changed, was_anim, anim) = match &mut self.app {
             Some(app) => {
                 let was = app.is_animating();
@@ -469,7 +510,7 @@ impl ApplicationHandler<()> for Root {
             }
             None => (false, false, false),
         };
-        if changed || was_anim || anim {
+        if changed || insets_changed || was_anim || anim {
             self.render();
         }
         self.log_stats();

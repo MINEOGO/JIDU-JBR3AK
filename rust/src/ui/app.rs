@@ -28,6 +28,7 @@ enum DragMode {
     Slider,
     Wheel,
     Pager,
+    SheetDrag,
 }
 
 struct PointerState {
@@ -117,11 +118,113 @@ impl App {
     pub fn advance(&mut self, dt: f32) {
         let dt = dt.clamp(0.0, 0.1);
         self.uis.time += dt;
-        self.uis.blink_on = ((self.uis.time / 0.53).floor() as i64) % 2 == 0;
+        self.uis.blink_on = ((self.uis.time / 0.52).floor() as i64) % 2 == 0;
         self.advance_pointer(dt);
         self.advance_scroll_fling(dt);
         self.advance_page(dt);
+        self.advance_motion(dt);
         self.sync_modal_focus();
+    }
+
+    fn advance_motion(&mut self, dt: f32) {
+        let k_fast = 1.0 - (-dt * 18.0).exp();
+        let k_spring = 1.0 - (-dt * 14.0).exp();
+        let k_num = 1.0 - (-dt * 8.5).exp();
+
+        let cur = self.uis.screen;
+        if cur != self.uis.hdr_screen {
+            self.uis.hdr_prev = self.uis.hdr_screen;
+            self.uis.hdr_screen = cur;
+            self.uis.hdr_t = 0.0;
+        } else if self.uis.hdr_t < 1.0 {
+            self.uis.hdr_t = (self.uis.hdr_t + dt / 0.17).min(1.0);
+        }
+
+        if !self.uis.tab_visited[cur] {
+            self.uis.tab_visited[cur] = true;
+            self.uis.tab_enter_t[cur] = 0.0;
+        }
+        for i in 0..5 {
+            if self.uis.tab_visited[i] && self.uis.tab_enter_t[i] < 0.6 {
+                self.uis.tab_enter_t[i] = (self.uis.tab_enter_t[i] + dt).min(0.6);
+            }
+        }
+
+        let overlay = overlays::active(&self.state);
+        let dock_should_show = !self.state.term_expanded && !self.uis.ime_visible && self.uis.focus.is_none() && !overlay;
+        let dock_target = if dock_should_show { 1.0 } else { 0.0 };
+        self.uis.dock_vis += (dock_target - self.uis.dock_vis) * k_spring;
+        if (self.uis.dock_vis - dock_target).abs() < 0.002 {
+            self.uis.dock_vis = dock_target;
+        }
+
+        if let Some(b) = self.state.banner_active().cloned() {
+            let is_new = self.uis.last_banner_text != b.text;
+            self.uis.last_banner_text = b.text;
+            self.uis.last_banner_color = b.color;
+            self.uis.last_banner_ok = b.is_success;
+            if is_new {
+                self.uis.banner_check_t = 0.0;
+            }
+            self.uis.banner_t += (1.0 - self.uis.banner_t) * k_fast;
+            self.uis.banner_check_t = (self.uis.banner_check_t + dt / 0.30).min(1.0);
+        } else {
+            self.uis.banner_t += (0.0 - self.uis.banner_t) * k_fast;
+            if self.uis.banner_t < 0.01 {
+                self.uis.banner_t = 0.0;
+                self.uis.banner_check_t = 0.0;
+            }
+        }
+
+        let net_t = self.state.net_section as usize as f32;
+        self.uis.seg_net_pos += (net_t - self.uis.seg_net_pos) * k_fast;
+        let rng_t = self.state.telemetry_range_idx as f32;
+        self.uis.seg_range_pos += (rng_t - self.uis.seg_range_pos) * k_fast;
+
+        let boot_t = if self.state.boot_ssh { 1.0 } else { 0.0 };
+        self.uis.boot_sw_t += (boot_t - self.uis.boot_sw_t) * k_fast;
+        let led_t = if self.state.led_enabled { 1.0 } else { 0.0 };
+        self.uis.led_sw_t += (led_t - self.uis.led_sw_t) * k_fast;
+
+        let lh_target = if self.uis.log_expanded { 230.0 } else { 130.0 };
+        self.uis.exploit_log_h += (lh_target - self.uis.exploit_log_h) * k_spring;
+
+        self.uis.anim_cpu += (self.state.cpu_raw - self.uis.anim_cpu) * k_num;
+        self.uis.anim_ram_pct += (self.state.ram_pct as f32 - self.uis.anim_ram_pct) * k_num;
+        self.uis.anim_dl_kb += (self.state.dl_raw_kb - self.uis.anim_dl_kb) * k_num;
+        self.uis.anim_ul_kb += (self.state.ul_raw_kb - self.uis.anim_ul_kb) * k_num;
+        self.uis.anim_disk_pct += (self.state.disk_pct as f32 - self.uis.anim_disk_pct) * k_num;
+        let dev_n = crate::network::devices::filter_devices(
+            &self.state.devices,
+            &self.state.device_query,
+            self.state.device_sort_idx,
+            self.state.device_filter_blocked,
+        )
+        .len() as f32;
+        self.uis.anim_dev_count += (dev_n - self.uis.anim_dev_count) * k_fast;
+
+        let ov_target = if overlay { 1.0 } else { 0.0 };
+        self.uis.overlay_t += (ov_target - self.uis.overlay_t) * k_fast;
+        if self.ptr.mode != DragMode::SheetDrag {
+            self.uis.sheet_snap_y += (self.uis.sheet_drag_y - self.uis.sheet_snap_y) * k_spring;
+            if !overlay {
+                self.uis.sheet_drag_y = 0.0;
+                self.uis.sheet_snap_y = 0.0;
+            }
+        } else {
+            self.uis.sheet_snap_y = self.uis.sheet_drag_y;
+        }
+
+        let press_target = if self.ptr.active && self.uis.press_rect.is_some() && !self.ptr.moved {
+            1.0
+        } else {
+            0.0
+        };
+        self.uis.press_t += (press_target - self.uis.press_t) * (1.0 - (-dt * 24.0).exp());
+        if press_target == 0.0 && self.uis.press_t < 0.02 {
+            self.uis.press_t = 0.0;
+            self.uis.press_rect = None;
+        }
     }
 
     fn sync_modal_focus(&mut self) {
@@ -176,7 +279,31 @@ impl App {
             self.uis.page_velocity = 0.0;
         }
         self.uis.page_pos = self.uis.page_pos.clamp(0.0, 4.0);
-        self.uis.screen = self.uis.page_target.min(4);
+        if self.uis.page_pos != self.uis.page_target as f32 {
+            self.uis.screen = self.uis.page_target.min(4);
+        } else {
+            self.uis.screen = self.uis.page_target.min(4);
+        }
+        if self.page_settled() {
+            self.trigger_tab_loads(self.uis.screen);
+        }
+    }
+
+    fn trigger_tab_loads(&mut self, tab: usize) {
+        if !self.state.is_verified {
+            return;
+        }
+        if tab == 2 {
+            if self.state.devices.is_empty() && !self.state.loading_devices {
+                self.controller.dispatch(CoreAction::LoadDevices, &mut self.state, self.platform.as_ref());
+            }
+            if self.state.fw_rules.is_empty() && !self.state.loading_fw {
+                self.controller.dispatch(CoreAction::LoadFirewall, &mut self.state, self.platform.as_ref());
+            }
+        } else if tab == 3 && self.state.fm_entries.is_empty() && !self.state.loading_files {
+            let p = self.state.fm_path.clone();
+            self.controller.dispatch(CoreAction::LoadDir { path: p, push_back: false }, &mut self.state, self.platform.as_ref());
+        }
     }
 
     fn page_settled(&self) -> bool {
@@ -212,9 +339,18 @@ impl App {
     pub fn is_animating(&self) -> bool {
         let st = &self.state;
         let page_moving = (self.uis.page_pos - self.uis.page_target as f32).abs() > 0.002;
-        let terminal_cursor = self.uis.page_target == 1 && self.uis.focus.is_none() && self.page_settled();
+        let terminal_cursor = self.uis.page_target == 1 && self.page_settled();
         let focus = self.uis.focus.is_some();
         let scroll_fling = self.scroll_vel.abs() >= 12.0;
+        let hdr_anim = self.uis.hdr_t < 0.999;
+        let tab_enter = self.uis.tab_enter_t.iter().enumerate().any(|(i, t)| self.uis.tab_visited[i] && *t < 0.599);
+        let dock_anim = (self.uis.dock_vis - 0.0).abs() > 0.01 && (self.uis.dock_vis - 1.0).abs() > 0.01;
+        let banner_anim = self.uis.banner_t > 0.01;
+        let seg_anim = (self.uis.seg_net_pos - self.state.net_section as usize as f32).abs() > 0.004
+            || (self.uis.seg_range_pos - self.state.telemetry_range_idx as f32).abs() > 0.004;
+        let ov_anim = (self.uis.overlay_t - if overlays::active(st) { 1.0 } else { 0.0 }).abs() > 0.01;
+        let press_anim = self.uis.press_t > 0.01;
+        let live_pulse = (self.uis.page_target == 0 || self.uis.page_target == 2) && st.is_verified && st.is_app_foreground;
         let active_work = st.verifying
             || st.busy
             || st.refreshing_overview
@@ -228,7 +364,7 @@ impl App {
             || st.active_diag_tool.is_some()
             || st.update_state.is_busy()
             || st.banner_active().is_some();
-        page_moving || terminal_cursor || focus || scroll_fling || active_work
+        page_moving || terminal_cursor || focus || scroll_fling || hdr_anim || tab_enter || dock_anim || banner_anim || seg_anim || ov_anim || press_anim || live_pulse || active_work
     }
 
     pub fn has_overlay(&self) -> bool {
@@ -280,6 +416,14 @@ impl App {
         self.ptr.term_at_down = self.uis.term_scroll;
         self.ptr.page_base = self.uis.page_pos;
         self.ptr.hit = hit.clone();
+        self.uis.press_pos = (x, y);
+        self.uis.press_rect = hit.as_ref().and_then(|h| {
+            if h.action != Action::None && !matches!(h.action, Action::Focus(_)) {
+                Some(h.rect)
+            } else {
+                None
+            }
+        });
         if let Some(h) = hit {
             match h.action {
                 Action::LedSlider => {
@@ -289,6 +433,9 @@ impl App {
                 Action::LedWheel => {
                     self.ptr.mode = DragMode::Wheel;
                     self.apply_led_drag(x, y);
+                }
+                Action::SheetHandle => {
+                    self.ptr.mode = DragMode::SheetDrag;
                 }
                 _ => {}
             }
@@ -369,6 +516,9 @@ impl App {
                 let off = (self.ptr.term_at_down - total_dy).max(0.0);
                 self.uis.term_scroll = off;
             }
+            DragMode::SheetDrag => {
+                self.uis.sheet_drag_y = total_dy.max(0.0);
+            }
             DragMode::None => {}
         }
     }
@@ -423,6 +573,12 @@ impl App {
             }
             DragMode::Slider | DragMode::Wheel => {}
             DragMode::TermScroll => {}
+            DragMode::SheetDrag => {
+                if self.uis.sheet_drag_y > 110.0 || self.ptr.vel_y > 420.0 {
+                    self.close_overlays();
+                }
+                self.uis.sheet_drag_y = 0.0;
+            }
             DragMode::None => {
                 if !self.ptr.moved && !self.ptr.long_fired {
                     if let Some(hit) = self.ptr.hit.clone() {
@@ -721,10 +877,12 @@ impl App {
                 self.blur();
                 self.controller.dispatch(CoreAction::StartExploit, &mut self.state, self.platform.as_ref());
             }
-            Action::ResizeConsole => {}
+            Action::ResizeConsole => {
+                self.uis.log_expanded = !self.uis.log_expanded;
+            }
             Action::CopySshCommand => {
                 let cmd = format!("ssh root@{}", self.state.target_host);
-                self.uis.copy_ack_until = self.uis.time + 1.6;
+                self.uis.copy_ack_until = self.uis.time + 1.5;
                 self.copy("ssh", &cmd, "SSH command copied");
             }
             Action::SetRange(i) => {
@@ -735,11 +893,48 @@ impl App {
                 self.state.telemetry_paused = !self.state.telemetry_paused;
             }
             Action::SampleNow => {
-                self.controller.dispatch(CoreAction::FetchTelemetry { cpu_ram: true, net: true }, &mut self.state, self.platform.as_ref());
+                self.controller.dispatch(CoreAction::FetchTelemetry { cpu_ram: false, net: true }, &mut self.state, self.platform.as_ref());
             }
             Action::ToggleDiskDetails => self.uis.show_disk_details = !self.uis.show_disk_details,
             Action::ToggleConnDetails => self.uis.conn_details_open = !self.uis.conn_details_open,
             Action::ToggleWidgets => self.uis.widgets_open = !self.uis.widgets_open,
+            Action::ToggleUnlockCard => self.uis.unlock_card_open = !self.uis.unlock_card_open,
+            Action::ToggleTelemetrySys => self.uis.expand_sys_tele = !self.uis.expand_sys_tele,
+            Action::ToggleTelemetryNet => self.uis.expand_net_tele = !self.uis.expand_net_tele,
+            Action::ToggleHttpsTooltip => self.uis.show_https_tooltip = !self.uis.show_https_tooltip,
+            Action::FwExpandRule(rule) => {
+                if self.uis.expanded_fw_rule.as_deref() == Some(rule.as_str()) {
+                    self.uis.expanded_fw_rule = None;
+                } else {
+                    self.uis.expanded_fw_rule = Some(rule);
+                }
+            }
+            Action::DiagExpand(idx) => {
+                if self.uis.expanded_diag_idx == Some(idx) {
+                    self.uis.expanded_diag_idx = None;
+                } else {
+                    self.uis.expanded_diag_idx = Some(idx);
+                }
+            }
+            Action::TogglePasswordReveal(id) => {
+                if self.uis.reveal_fields.contains(&id) {
+                    self.uis.reveal_fields.remove(&id);
+                } else {
+                    self.uis.reveal_fields.insert(id);
+                }
+            }
+            Action::TermToggleSearch => {
+                self.uis.term_show_search = !self.uis.term_show_search;
+                if self.uis.term_show_search {
+                    self.focus_field(Some(FieldId::TermSearch));
+                } else {
+                    self.blur();
+                }
+            }
+            Action::TermPickSuggestion(s) => {
+                self.state.term_cmd = s;
+            }
+            Action::SheetHandle => {}
             Action::Focus(id) => self.focus_field(Some(id)),
             Action::Blur => self.blur(),
             Action::SubmitField(id) => self.submit_field(id),
@@ -791,6 +986,7 @@ impl App {
                 self.controller.dispatch(CoreAction::ClearTerminal, &mut self.state, self.platform.as_ref());
             }
             Action::TermCopy => {
+                self.uis.term_copy_ack_until = self.uis.time + 1.5;
                 self.copy("term", &self.state.term_out.clone(), "Terminal output copied");
             }
             Action::TermSave => {
@@ -960,6 +1156,7 @@ impl App {
             }
             Action::DiagCopy => {
                 let text = self.state.net_out.clone();
+                self.uis.diag_copy_ack_until = self.uis.time + 1.5;
                 self.copy("diag", &text, "Diagnostic output copied");
             }
             Action::ToggleDiagHistory => self.uis.show_diag_history = !self.uis.show_diag_history,
@@ -995,7 +1192,8 @@ impl App {
             }
             Action::FmCopyPath => {
                 let p = self.state.fm_path.clone();
-                self.copy("path", &p, &format!("Copied {p}"));
+                self.uis.fm_path_ack_until = self.uis.time + 1.5;
+                self.copy("path", &p, &format!("Copied path {p}"));
             }
             Action::FmCopySelected => {
                 let paths = self.state.fm_selected_paths.join("\n");
@@ -1051,7 +1249,10 @@ impl App {
             }
             Action::FmMove(_) => {}
             Action::LedOn => {
-                self.state.led_enabled = !self.state.led_enabled;
+                let next = !self.state.led_enabled;
+                let base = self.state.led_base_color;
+                let b = self.state.led_brightness;
+                self.controller.dispatch(CoreAction::ApplyLed { base_color: base, brightness: b, turn_on: next }, &mut self.state, self.platform.as_ref());
             }
             Action::LedApply => {
                 if !self.state.led_busy {
@@ -1068,8 +1269,12 @@ impl App {
             Action::LedSlider => {}
             Action::LedWheel => {}
             Action::LedPreset(c) | Action::LedRecent(c) => {
-                self.state.led_base_color = c;
-                self.state.led_enabled = true;
+                let b = self.state.led_brightness;
+                self.controller.dispatch(
+                    CoreAction::ApplyLed { base_color: c, brightness: b, turn_on: true },
+                    &mut self.state,
+                    self.platform.as_ref(),
+                );
             }
             Action::SvcRun(i) => {
                 self.controller.dispatch(CoreAction::RunService { op_index: i }, &mut self.state, self.platform.as_ref());
@@ -1176,12 +1381,14 @@ impl App {
     pub fn build_scene(&mut self) -> Ui {
         let mut ui = Ui::new(self.width, self.height, self.top_inset, self.bottom_inset);
         let overlay = overlays::active(&self.state);
-        let dock_hidden = self.state.term_expanded || self.uis.focus.is_some() || overlay;
-        let content_top = self.top_inset + HEADER_H;
-        let content_bottom = if dock_hidden {
-            self.height - self.bottom_inset - 6.0
+        let dock_hidden = self.uis.dock_vis < 0.02;
+        let content_top = self.top_inset + 68.0;
+        let content_bottom = if self.uis.ime_visible || self.uis.focus.is_some() {
+            self.height - self.bottom_inset - 12.0
+        } else if self.state.term_expanded && self.uis.screen == 1 {
+            self.height - self.bottom_inset - 8.0
         } else {
-            self.height - self.bottom_inset - DOCK_GAP - DOCK_H - 4.0
+            self.height - self.bottom_inset - 88.0
         };
         let mut ctx = FrameCtx {
             time: self.uis.time,
@@ -1208,17 +1415,22 @@ impl App {
             if dx <= -self.width - 1.0 || dx >= self.width + 1.0 {
                 continue;
             }
+            let off = (idx as f32 - pos).abs().clamp(0.0, 1.0);
+            let p_scale = 1.0 - off * 0.022;
+            let p_alpha = 1.0 - off * 0.14;
             ui.translate_x = dx;
             ui.translate_y = 0.0;
-            ui.clip = Some(Rect::new(0.0, content_top, self.width, (content_bottom - content_top).max(1.0)));
+            ui.clip = Some(Rect::new(0.0, 0.0, self.width, self.height));
             ui.hits_enabled = settled && idx as usize == self.uis.screen && !overlay;
-            match idx {
-                0 => screens::overview::draw(&mut ui, &self.state, &self.uis, &mut ctx),
-                1 => screens::terminal::draw(&mut ui, &self.state, &self.uis, &mut ctx),
-                2 => screens::network::draw(&mut ui, &self.state, &self.uis, &mut ctx),
-                3 => screens::files::draw(&mut ui, &self.state, &self.uis, &mut ctx),
-                _ => screens::controls::draw(&mut ui, &self.state, &self.uis, &mut ctx),
-            }
+            let pcx = self.width * 0.5;
+            let pcy = self.height * 0.5;
+            ui.with_xform(pcx, pcy, p_scale, p_alpha, |ui| match idx {
+                0 => screens::overview::draw(ui, &self.state, &self.uis, &mut ctx),
+                1 => screens::terminal::draw(ui, &self.state, &self.uis, &mut ctx),
+                2 => screens::network::draw(ui, &self.state, &self.uis, &mut ctx),
+                3 => screens::files::draw(ui, &self.state, &self.uis, &mut ctx),
+                _ => screens::controls::draw(ui, &self.state, &self.uis, &mut ctx),
+            });
         }
         ui.translate_x = 0.0;
         ui.translate_y = 0.0;
@@ -1235,31 +1447,49 @@ impl App {
 
         ui.fg_mode();
         self.draw_chrome(&mut ui, content_top, content_bottom, dock_hidden);
-        if overlay {
+        if overlay || self.uis.overlay_t > 0.01 {
             overlays::draw(&mut ui, &self.state, &self.uis, &mut ctx);
         }
         self.last_hits = ui.hits.clone();
         ui
     }
 
-    fn draw_chrome(&mut self, ui: &mut Ui, content_top: f32, _content_bottom: f32, dock_hidden: bool) {
+    fn draw_chrome(&mut self, ui: &mut Ui, _content_top: f32, _content_bottom: f32, dock_hidden: bool) {
         let w = self.width;
         let top = self.top_inset;
         let header_h = HEADER_H;
-        ui.blur_shaped(Rect::new(0.0, 0.0, w, top + header_h + 18.0), 14.0, 0x4808090C, 0.0, true);
+        ui.blur_shaped(Rect::new(0.0, 0.0, w, top + 64.0), 13.0, 0x3A08090C, 0.0, true);
         ui.grad(
-            Rect::new(0.0, 0.0, w, top + header_h + 16.0),
+            Rect::new(0.0, 0.0, w, top + 64.0),
             0.0,
-            0xEA08090C,
+            0xEB08090C,
             0x0008090C,
         );
-        let title = Screen::from_index(self.uis.screen).title();
-        ui.text(title, 16.0, top + 14.0, 20.0, INK_PRIMARY);
+        let active_scroll = self.uis.scroll_off(self.screen_scroll_id());
+        let parallax_y = -(active_scroll * 0.05).min(12.0) * 0.25;
+        let hdr_base_y = top + 14.0 + parallax_y;
+        let t = self.uis.hdr_t.clamp(0.0, 1.0);
+        let ease = 1.0 - (1.0 - t).powi(3);
+        if ease < 0.98 && self.uis.hdr_prev != self.uis.hdr_screen {
+            let old_title = Screen::from_index(self.uis.hdr_prev).title();
+            let old_sc = 1.0 - 0.04 * ease;
+            let old_y = hdr_base_y - 10.0 * ease;
+            ui.with_xform(16.0, old_y + 12.0, old_sc, 1.0 - ease, |ui| {
+                ui.text(old_title, 16.0, old_y, 20.0, INK_PRIMARY);
+            });
+        }
+        let title = Screen::from_index(self.uis.hdr_screen).title();
+        let new_sc = 0.94 + 0.06 * ease;
+        let new_y = hdr_base_y + 10.0 * (1.0 - ease);
+        ui.with_xform(16.0, new_y + 12.0, new_sc, ease, |ui| {
+            ui.text(title, 16.0, new_y, 20.0, INK_PRIMARY);
+        });
+
         let pill_w = 78.0;
         let pill_h = 36.0;
-        let pill = Rect::new(w - 16.0 - pill_w, top + (header_h - pill_h) * 0.5, pill_w, pill_h);
-        ui.rect(pill, pill_h * 0.5, 0xFA161922);
-        ui.stroke(pill, pill_h * 0.5, BORDER_HAIR, 0.8);
+        let pill = Rect::new(w - 16.0 - pill_w, top + (header_h - pill_h) * 0.5 + parallax_y, pill_w, pill_h);
+        ui.rect(pill, 18.0, SURFACE2);
+        ui.stroke(pill, 18.0, BORDER_HAIR, 0.8);
         let dot_x = pill.x + 5.0 + 16.0;
         let dot_y = pill.y + pill_h * 0.5;
         let dot_col = if self.state.is_verified {
@@ -1269,12 +1499,10 @@ impl App {
         } else {
             SYSTEM_RED
         };
-        if self.state.verifying && self.state.is_app_foreground {
-            let pulse = ((self.uis.time * 2.4).sin() * 0.5 + 0.5) as f32;
-            ui.circle(dot_x, dot_y, 7.5 + pulse * 3.0, with_alpha(dot_col, 0.22 * (1.0 - pulse * 0.5)));
-        }
-        ui.circle(dot_x, dot_y, 4.5, dot_col);
-        ui.hit(Action::Verify, Rect::new(pill.x + 2.0, pill.y, 34.0, pill_h));
+        let dot_active = self.state.is_app_foreground && (self.state.is_verified || self.state.verifying);
+        icons::draw_pulse_dot(ui, dot_x, dot_y, dot_col, dot_active, self.uis.time);
+        ui.hit(Action::Verify, Rect::new(pill.x + 2.0, pill.y + 4.0, 34.0, 28.0));
+
         let up_x = pill.right() - 5.0 - 16.0;
         let update_busy = self.state.update_state.is_busy();
         if update_busy {
@@ -1282,7 +1510,7 @@ impl App {
             for k in 0..8 {
                 let a = a0 + k as f32 * std::f32::consts::TAU / 8.0;
                 let alpha = 0.25 + 0.75 * (k as f32 / 8.0);
-                ui.circle(up_x + a.cos() * 5.5, dot_y + a.sin() * 5.5, 1.6, with_alpha(FIBER_BLUE, alpha));
+                ui.circle(up_x + a.cos() * 5.5, dot_y + a.sin() * 5.5, 1.5, with_alpha(FIBER_BLUE, alpha));
             }
         } else {
             let tint = if matches!(self.state.update_state, UpdateState::Ready { .. }) {
@@ -1299,66 +1527,76 @@ impl App {
         } else {
             Action::CheckUpdates
         };
-        ui.hit(upd_action, Rect::new(pill.right() - 36.0, pill.y, 34.0, pill_h));
+        ui.hit(upd_action, Rect::new(pill.right() - 37.0, pill.y + 4.0, 34.0, 28.0));
 
-        if let Some(banner) = self.state.banner_active().cloned() {
-            let tw = text_width(&banner.text, 12.0);
+        if self.uis.banner_t > 0.01 && !self.uis.last_banner_text.is_empty() {
+            let bt = self.uis.banner_t.clamp(0.0, 1.0);
+            let tw = text_width(&self.uis.last_banner_text, 12.0);
             let bw = (tw + 52.0).min(w - 28.0);
-            let br = Rect::new((w - bw) * 0.5, top + 8.0, bw, 38.0);
-            ui.blur_shaped(br, 12.0, 0x55000000, 19.0, false);
-            ui.rect(br, 19.0, 0xFF161922);
-            ui.stroke(br, 19.0, BORDER_STRONG, 0.8);
-            if banner.is_success {
-                icons::draw(ui, Icon::Check, br.x + 12.0, br.y + 11.0, 16.0, banner.color);
-            } else {
-                ui.circle(br.x + 20.0, br.y + 19.0, 3.5, banner.color);
-            }
-            let shown = ellipsize(&banner.text, 12.0, bw - 54.0);
-            ui.text(&shown, br.x + 36.0, br.y + 11.0, 12.0, INK_PRIMARY);
+            let target_y = top + 10.0;
+            let by = target_y - (1.0 - bt) * 44.0;
+            let br = Rect::new((w - bw) * 0.5, by, bw, 36.0);
+            ui.with_alpha(bt, |ui| {
+                ui.blur_shaped(br, 12.0, 0x55000000, 18.0, false);
+                ui.rect(br, 18.0, SURFACE2);
+                ui.stroke(br, 18.0, BORDER_STRONG, 0.8);
+                if self.uis.last_banner_ok {
+                    icons::draw_check_progress(ui, br.x + 13.0, br.y + 10.5, 15.0, self.uis.last_banner_color, self.uis.banner_check_t);
+                } else {
+                    ui.circle(br.x + 18.5, br.y + 18.0, 3.5, self.uis.last_banner_color);
+                }
+                let shown = ellipsize(&self.uis.last_banner_text, 12.0, bw - 50.0);
+                ui.text(&shown, br.x + 35.0, br.y + 10.0, 12.0, INK_PRIMARY);
+            });
             ui.hit(Action::BannerDismiss, br);
         }
 
         if !dock_hidden {
             self.draw_dock(ui);
         }
-        let _ = content_top;
     }
 
     fn draw_dock(&mut self, ui: &mut Ui) {
-        let bottom = self.height - self.bottom_inset - DOCK_GAP;
+        let vis = self.uis.dock_vis.clamp(0.0, 1.0);
+        let slide_y = (1.0 - vis) * 110.0;
+        let bottom = self.height - self.bottom_inset - DOCK_GAP + slide_y;
         let dw = (self.width - DOCK_MARGIN * 2.0).min(390.0).max(220.0);
         let dx = (self.width - dw) * 0.5;
         let dock = Rect::new(dx, bottom - DOCK_H, dw, DOCK_H);
-        ui.blur_shaped(dock, 14.0, 0x44000000, 29.0, false);
-        ui.rect(dock, 29.0, 0xCC141720);
-        ui.stroke(dock, 29.0, BORDER_STRONG, 0.9);
-        let inner = dock.inset(4.0, 4.0);
-        let slot_w = inner.w / 5.0;
-        let fill_pos = self.uis.page_pos.clamp(0.0, 4.0);
-        let sel_x = inner.x + slot_w * fill_pos;
-        let sel = Rect::new(sel_x, inner.y, slot_w, inner.h);
-        ui.rect(sel, 22.0, with_alpha(FIBER_BLUE, 0.18));
-        ui.stroke(sel, 22.0, with_alpha(FIBER_BLUE, 0.42), 0.9);
-        let icons_list = [Icon::Overview, Icon::Terminal, Icon::Network, Icon::Folder, Icon::Controls];
-        let nearest = self.uis.page_pos.round() as usize;
-        for i in 0..5 {
-            let slot = Rect::new(inner.x + slot_w * i as f32, inner.y, slot_w, inner.h);
-            let selected = i == nearest;
-            let tint = if selected { FIBER_BLUE } else { INK_MUTED };
-            let mut scale = if selected { 1.12 } else { 0.94 };
-            if self.uis.dock_pulse_idx == i {
-                let dt = self.uis.time - self.uis.dock_pulse_t;
-                if (0.0..0.55).contains(&dt) {
-                    let k = dt / 0.55;
-                    scale *= 1.0 + 0.22 * (1.0 - k) * (k * std::f32::consts::PI * 2.0).sin().abs().max(1.0 - k);
+        ui.with_alpha(vis, |ui| {
+            ui.blur_shaped(dock, 16.0, 0x44000000, 26.0, false);
+            ui.rect(dock, 26.0, 0xD8141720);
+            ui.stroke(dock, 26.0, BORDER_STRONG, 0.9);
+            let inner = dock.inset(4.0, 4.0);
+            let slot_w = inner.w / 5.0;
+            let fill_pos = self.uis.page_pos.clamp(0.0, 4.0);
+            let sel_x = inner.x + slot_w * fill_pos;
+            let sel = Rect::new(sel_x, inner.y, slot_w, inner.h);
+            ui.rect(sel, 22.0, with_alpha(FIBER_BLUE, 0.18));
+            ui.stroke(sel, 22.0, with_alpha(FIBER_BLUE, 0.42), 0.8);
+            let icons_list = [Icon::Overview, Icon::Terminal, Icon::Network, Icon::Folder, Icon::Controls];
+            let nearest = self.uis.page_pos.round() as usize;
+            for i in 0..5 {
+                let slot = Rect::new(inner.x + slot_w * i as f32, inner.y, slot_w, inner.h);
+                let selected = i == nearest;
+                let tint = if selected { FIBER_BLUE } else { INK_MUTED };
+                let mut scale = if selected { 1.12 } else { 0.94 };
+                if self.uis.dock_pulse_idx == i {
+                    let dt = self.uis.time - self.uis.dock_pulse_t;
+                    if (0.0..0.55).contains(&dt) {
+                        let k = dt / 0.55;
+                        scale *= 1.0 + 0.22 * (1.0 - k) * (k * std::f32::consts::PI * 2.0).sin().abs().max(1.0 - k);
+                    }
+                }
+                let isz = 23.0 * scale.max(0.6);
+                let cx = slot.x + slot.w * 0.5;
+                let cy = slot.y + slot.h * 0.5 - if selected { 1.0 } else { 0.0 };
+                icons::draw(ui, icons_list[i], cx - isz * 0.5, cy - isz * 0.5, isz, tint);
+                if vis > 0.8 {
+                    ui.hit(Action::DockTap(i), slot);
                 }
             }
-            let isz = 23.0 * scale.max(0.6);
-            let cx = slot.x + slot.w * 0.5;
-            let cy = slot.y + slot.h * 0.5 - if selected { 1.0 } else { 0.0 };
-            icons::draw(ui, icons_list[i], cx - isz * 0.5, cy - isz * 0.5, isz, tint);
-            ui.hit(Action::DockTap(i), slot);
-        }
+        });
     }
 }
 

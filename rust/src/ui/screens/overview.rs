@@ -2,11 +2,11 @@ use super::super::action::{Action, FieldId};
 use super::super::draw::*;
 use super::super::icons::{self, Icon};
 use super::super::state::{fmt_session, shake_offset, FrameCtx, ScrollId, UiState};
-use super::super::widgets::{self, BtnKind};
-use super::PAD;
-use super::{kv_row, segmented};
+use super::super::widgets;
+use super::{error_banner, jidu_section_card, kv_row, segmented, shimmer, PAD};
 use crate::app::state::now_ms;
 use crate::app::AppState;
+use crate::models::fmt_bytes;
 
 pub fn draw(ui: &mut Ui, st: &AppState, uis: &UiState, ctx: &mut FrameCtx) {
     let vp = Rect::new(0.0, ctx.content_top, ui.vw, (ctx.content_bottom - ctx.content_top).max(1.0));
@@ -16,409 +16,636 @@ pub fn draw(ui: &mut Ui, st: &AppState, uis: &UiState, ctx: &mut FrameCtx) {
         ui.translate_y = -off;
         let x = PAD;
         let w = ui.vw - PAD * 2.0;
-        let mut y = vp.y + 8.0;
+        let mut y = vp.y + 4.0;
         let gap = if st.compact_dashboard { 9.0 } else { 12.0 };
 
         let compact_sel = st.compact_dashboard;
-        let cw1 = widgets::pill_tint(ui, x, y, 36.0, if compact_sel { "Standard" } else { "Compact" }, compact_sel, FIBER_BLUE, Action::ToggleCompact);
-        let cw2 = widgets::pill_tint(ui, x + cw1 + 6.0, y, 36.0, "Widgets", uis.widgets_open, FIBER_BLUE, Action::ToggleWidgets);
-        let _ = cw2;
-        icons::draw(ui, Icon::Refresh, x + w - 36.0 + 9.0, y + 9.0, 18.0, FIBER_BLUE);
-        ui.hit(Action::RefreshOverview, Rect::new(x + w - 36.0, y, 36.0, 36.0));
-        y += 36.0 + 8.0;
+        let cw1 = widgets::jidu_pill_button(
+            ui,
+            uis,
+            x,
+            y,
+            if compact_sel { "Standard" } else { "Compact" },
+            Some(Icon::Compact),
+            if compact_sel { FIBER_BLUE } else { INK_MUTED },
+            compact_sel,
+            false,
+            false,
+            true,
+            Action::ToggleCompact,
+        );
+        widgets::jidu_pill_button(
+            ui,
+            uis,
+            x + cw1 + 6.0,
+            y,
+            "Widgets",
+            Some(Icon::Dashboard),
+            if uis.widgets_open { FIBER_BLUE } else { INK_MUTED },
+            uis.widgets_open,
+            false,
+            false,
+            true,
+            Action::ToggleWidgets,
+        );
+        widgets::jidu_icon_button(
+            ui,
+            uis,
+            x + w - 36.0,
+            y,
+            Icon::Refresh,
+            FIBER_BLUE,
+            st.verifying || st.refreshing_overview,
+            false,
+            true,
+            Action::RefreshOverview,
+        );
+        y += 36.0;
 
         if uis.widgets_open {
+            y += 8.0;
             let mut px = x;
             let mut py = y;
-            for (label, on, act) in [
+            for (lbl, on, act) in [
                 ("Telemetry Charts", st.show_chart_widget, Action::ToggleChartWidget),
                 ("Flash Storage", st.show_storage_widget, Action::ToggleStorageWidget),
                 ("Jailbreak Exploit", st.show_unlock_widget, Action::ToggleUnlockWidget),
             ] {
-                let pw = text_width(label, 12.0) + 26.0;
-                if px + pw > x + w {
+                let pw = widgets::jidu_pill_width(lbl, on);
+                if px + pw > x + w && px > x {
                     px = x;
-                    py += 38.0;
+                    py += 42.0;
                 }
-                widgets::pill_tint(ui, px, py, 34.0, label, on, ROOT_GREEN, act);
+                widgets::jidu_pill_button(
+                    ui,
+                    uis,
+                    px,
+                    py,
+                    lbl,
+                    None,
+                    if on { ROOT_GREEN } else { INK_MUTED },
+                    on,
+                    false,
+                    on,
+                    true,
+                    act,
+                );
                 px += pw + 6.0;
             }
-            y = py + 34.0 + 10.0;
+            y = py + 36.0;
         }
 
+        y += gap;
         y = router_card(ui, st, uis, x, y, w, ctx.time) + gap;
 
         if st.show_chart_widget {
             y = telemetry_card(ui, st, uis, x, y, w, ctx.time) + gap;
         }
         if st.show_storage_widget {
-            y = storage_card(ui, st, uis, x, y, w) + gap;
+            y = storage_card(ui, st, uis, x, y, w, ctx.time) + gap;
         }
         if st.show_unlock_widget {
             y = jailbreak_card(ui, st, uis, x, y, w, ctx.time) + gap;
         }
-        total_h = y - vp.y + 12.0;
+        total_h = y - vp.y + 8.0;
     });
     ui.translate_y = 0.0;
     ctx.record_scroll(ScrollId::Overview, total_h, vp.h);
 }
 
 fn router_card(ui: &mut Ui, st: &AppState, uis: &UiState, x: f32, y: f32, w: f32, time: f32) -> f32 {
-    let inner = 16.0;
-    let cw = w - inner * 2.0;
-    let err_lines = st
-        .verify_error
-        .as_ref()
-        .map(|e| wrap_text(e, 12.0, cw - 110.0).len())
-        .unwrap_or(0);
-    let err_h = if st.verify_error.is_some() && !st.is_verified {
-        ((err_lines as f32 * 16.0 + 16.0).max(40.0)) + 10.0
+    let pad = if st.compact_dashboard { 11.0 } else { 14.0 };
+    let gap = if st.compact_dashboard { 8.0 } else { 12.0 };
+    let cw = w - pad * 2.0;
+    let err_h = if let Some(err) = &st.verify_error {
+        if !st.is_verified {
+            let tw = cw - 38.0 - 88.0;
+            let lines = wrap_text(err, 12.0, tw.max(60.0)).len();
+            (lines as f32 * 16.0 + 20.0).max(46.0) + gap
+        } else {
+            0.0
+        }
     } else {
         0.0
     };
-    let expand_h = if uis.conn_details_open { 6.0 + 1.0 + 10.0 + 24.0 * 3.0 + 8.0 } else { 0.0 };
-    let status_h = if st.is_verified { 52.0 } else { 38.0 };
-    let card_h = 14.0 + 36.0 + 10.0 + status_h + err_h + expand_h + 4.0 + 58.0 + 14.0;
-    ui.card(Rect::new(x, y, w, card_h));
-    let cx = x + inner;
-    let tint = if st.is_verified { ROOT_GREEN } else if st.is_jailbroken || st.verifying { WARM_AMBER } else { INK_MUTED };
-    let verify_label = if st.verifying { "Checking" } else if st.is_verified { "Verified" } else { "Verify" };
-    let bx = cx + cw - 102.0;
-    let br = Rect::new(bx, y + 15.0, 102.0, 34.0);
-    ui.rect(br, 17.0, if st.is_verified { 0x2422C55E } else { 0x2B2F81F7 });
-    ui.stroke(br, 17.0, if st.is_verified { 0x6622C55E } else { 0x6E2F81F7 }, 0.9);
-    let mut label_x = br.x + 12.0;
-    if st.verifying {
-        ui.circle(label_x + 5.0, br.y + 17.0, 4.0, FIBER_BLUE);
-        label_x += 16.0;
-    } else if st.is_verified {
-        icons::draw(ui, Icon::Check, label_x - 1.0, br.y + 8.0, 18.0, ROOT_GREEN);
-        label_x += 18.0;
-    } else {
-        icons::draw(ui, Icon::Shield, label_x - 1.0, br.y + 8.0, 18.0, FIBER_BLUE);
-        label_x += 18.0;
-    }
-    ui.text(verify_label, label_x, br.y + 9.0, 12.0, if st.is_verified { ROOT_GREEN } else { 0xFFB9D4FF });
-    ui.hit(Action::Verify, br);
+    let details_h = if uis.conn_details_open { 1.0 + 8.0 * 4.0 + 18.0 * 3.0 + gap } else { 0.0 };
+    let boot_h = 58.0;
+    let card_h = pad + 36.0 + gap + 40.0 + gap + err_h + details_h + boot_h + pad;
 
-    ui.rect(Rect::new(cx, y + 15.0, 36.0, 36.0), 10.0, SURFACE2);
-    ui.stroke(Rect::new(cx, y + 15.0, 36.0, 36.0), 10.0, BORDER_HAIR, 0.8);
-    icons::draw(ui, Icon::Globe, cx + 8.0, y + 23.0, 20.0, tint);
-    ui.ellipsized("Router Connection", cx + 46.0, y + 14.0, cw - 152.0, 15.0, INK_PRIMARY);
-    let sub = if st.is_verified {
-        format!("{} • {}", st.model_text, st.target_host)
-    } else {
-        st.target_host.clone()
-    };
-    ui.ellipsized(&sub, cx + 46.0, y + 34.0, cw - 152.0, 11.0, INK_MUTED);
-
-    let mut cy = y + 14.0 + 36.0 + 10.0;
-    ui.rect(Rect::new(cx, cy, 40.0, 40.0), 11.0, SURFACE2);
-    ui.stroke(Rect::new(cx, cy, 40.0, 40.0), 11.0, BORDER_HAIR, 0.8);
-    icons::draw(ui, Icon::Globe, cx + 10.0, cy + 10.0, 20.0, tint);
-    let badge_color = if st.is_verified {
-        ROOT_GREEN
-    } else if st.verifying || st.is_jailbroken {
-        WARM_AMBER
-    } else {
-        SYSTEM_RED
-    };
-    widgets::badge(ui, cx + 51.0, cy - 1.0, &ellipsize(&st.status_text, 10.0, cw - 110.0), badge_color, true);
-    if st.is_verified {
-        let secs = if st.connected_since_ms > 0 {
-            now_ms().saturating_sub(st.connected_since_ms) / 1000
+    jidu_section_card(ui, uis, 0, 0, x, y, w, card_h, |ui, cy0| {
+        let cx = x + pad;
+        let mut cy = cy0 + pad;
+        let verify_lbl = if st.verifying {
+            "Checking"
+        } else if st.is_verified {
+            "Verified"
         } else {
-            0
+            "Verify"
         };
-        let q = if (1..=40).contains(&st.latency_ms) {
-            "Strong"
-        } else if st.latency_ms <= 120 {
-            "Fair"
+        let pill_w = widgets::jidu_pill_width(verify_lbl, true).clamp(92.0, 124.0);
+        ui.text("Router Connection", cx, cy + 1.0, 14.0, INK_PRIMARY);
+        let sub = if st.is_verified {
+            format!("{} • {}", st.model_text, st.target_host)
         } else {
-            "Slow"
+            st.target_host.clone()
         };
-        let line = format!("Session {} • {}ms ({})", fmt_session(secs), st.latency_ms, q);
-        ui.ellipsized(&line, cx + 51.0, cy + 26.0, cw - 100.0, 11.0, INK_MUTED);
-    }
-    let mut ex_icon = Icon::ChevronDown;
-    let _ = &mut ex_icon;
-    icons::draw(ui, if uis.conn_details_open { Icon::ChevronDown } else { Icon::ChevronRight }, cx + cw - 36.0 + 8.0, cy + 8.0, 20.0, INK_MUTED);
-    ui.hit(Action::ToggleConnDetails, Rect::new(cx + cw - 40.0, cy, 40.0, 40.0));
-    cy += status_h;
+        ui.ellipsized(&sub, cx, cy + 20.0, cw - pill_w - 10.0, 11.0, INK_MUTED);
+        widgets::jidu_pill_rect(
+            ui,
+            uis,
+            Rect::new(cx + cw - pill_w, cy, pill_w, 36.0),
+            verify_lbl,
+            Some(Icon::Shield),
+            FIBER_BLUE,
+            true,
+            st.verifying,
+            st.is_verified && !st.verifying,
+            true,
+            Action::Verify,
+        );
+        cy += 36.0 + gap;
 
-    if let Some(err) = &st.verify_error {
-        if !st.is_verified {
-            let h = super::error_banner(ui, Rect::new(cx, cy, cw, 40.0), err, "Retry", Action::Verify);
-            cy += h + 10.0;
-        }
-    }
-    if uis.conn_details_open {
-        cy += 6.0;
-        ui.rect(Rect::new(cx, cy, cw, 1.0), 0.0, BORDER_HAIR);
-        cy += 11.0;
-        kv_row(ui, cx, cy, cw, "Target Gateway", &st.target_host, INK_PRIMARY);
-        cy += 24.0;
-        kv_row(ui, cx, cy, cw, "Router Model", &st.model_text, INK_PRIMARY);
-        cy += 24.0;
-        kv_row(ui, cx, cy, cw, "Root Account", if st.is_verified { "uid=0 (root)" } else { "Unverified" }, if st.is_verified { ROOT_GREEN } else { INK_DIM });
-        cy += 24.0 + 8.0;
-    }
-    cy += 4.0;
-    let row = Rect::new(cx, cy, cw, 58.0);
-    ui.rect(row, 14.0, SURFACE2);
-    ui.stroke(row, 14.0, BORDER_HAIR, 0.8);
-    ui.rect(Rect::new(row.x + 12.0, row.y + 15.0, 28.0, 28.0), 8.0, if st.boot_ssh { ROOT_GREEN } else { SURFACE3 });
-    icons::draw(ui, Icon::Power, row.x + 18.0, row.y + 21.0, 16.0, WHITE);
-    ui.text("SSH on Boot", row.x + 50.0, row.y + 10.0, 13.0, INK_PRIMARY);
-    ui.text("Auto-start dropbear daemon", row.x + 50.0, row.y + 30.0, 11.0, INK_MUTED);
-    if st.is_verified {
-        widgets::switch(ui, row.right() - 13.0 - 46.0, row.y + (row.h - 27.0) * 0.5, st.boot_ssh);
-        ui.hit(Action::ToggleBootSsh, row);
-    } else {
-        ui.rect(Rect::new(row.right() - 13.0 - 46.0, row.y + 15.5, 46.0, 27.0), 14.0, with_alpha(SURFACE3, 0.5));
-        ui.circle(row.right() - 13.0 - 46.0 + 11.5, row.y + 15.5 + 13.5, 10.0, with_alpha(INK_MUTED, 0.5));
-    }
-    let _ = time;
-    y + card_h
-}
+        let tint = if st.is_verified {
+            ROOT_GREEN
+        } else if st.is_jailbroken {
+            WARM_AMBER
+        } else {
+            INK_MUTED
+        };
+        ui.rect(Rect::new(cx, cy, 40.0, 40.0), 11.0, SURFACE2);
+        ui.stroke(Rect::new(cx, cy, 40.0, 40.0), 11.0, BORDER_HAIR, 0.8);
+        icons::draw(ui, Icon::Globe, cx + 10.0, cy + 10.0, 20.0, tint);
 
-fn stat_tile(ui: &mut Ui, r: Rect, title: &str, value: &str, icon: Icon, tint: u32, values: &[f32], max_hint: Option<f32>, detail: &[String], compact: bool, loading: bool, time: f32) {
-    ui.rect(r, 14.0, SURFACE2);
-    ui.stroke(r, 14.0, BORDER_HAIR, 0.8);
-    icons::draw(ui, icon, r.x + 10.0, r.y + 10.0, 14.0, tint);
-    ui.text(title, r.x + 28.0, r.y + 9.0, 11.0, INK_MUTED);
-    if loading {
-        ui.rect(Rect::new(r.right() - 20.0, r.y + 11.0, 8.0, 8.0), 4.0, with_alpha(SIGNAL_CYAN, 0.5 + 0.5 * (time * 4.0).sin().abs()));
-    }
-    let vs = ellipsize(value, if compact { 17.0 } else { 19.0 }, r.w - 20.0);
-    ui.text(&vs, r.x + 10.0, r.y + 25.0, if compact { 17.0 } else { 19.0 }, INK_PRIMARY);
-    let chart_h = if compact { 30.0 } else { 42.0 };
-    let chart = Rect::new(r.x + 10.0, r.y + 54.0, r.w - 20.0, chart_h);
-    widgets::line_chart(ui, chart, values, tint, max_hint);
-    if !compact {
-        let mut dy = chart.bottom() + 5.0;
-        for d in detail {
-            ui.ellipsized(d, r.x + 10.0, dy, r.w - 20.0, 10.5, INK_MUTED);
-            dy += 14.0;
+        let badge_color = if st.is_verified {
+            ROOT_GREEN
+        } else if st.verifying || st.is_jailbroken {
+            WARM_AMBER
+        } else {
+            SYSTEM_RED
+        };
+        let b_active = st.is_verified || st.verifying;
+        widgets::jidu_status_badge(
+            ui,
+            cx + 51.0,
+            cy + if st.is_verified { 0.0 } else { 9.0 },
+            &ellipsize(&st.status_text, 10.0, cw - 116.0),
+            badge_color,
+            b_active,
+            time,
+        );
+        if st.is_verified {
+            let secs = if st.connected_since_ms > 0 {
+                now_ms().saturating_sub(st.connected_since_ms) / 1000
+            } else {
+                0
+            };
+            let q = if (1..=40).contains(&st.latency_ms) {
+                "Strong"
+            } else if st.latency_ms <= 120 {
+                "Fair"
+            } else {
+                "Slow"
+            };
+            let line = format!("Session {} • {}ms ({})", fmt_session(secs), st.latency_ms, q);
+            ui.ellipsized(&line, cx + 51.0, cy + 25.0, cw - 96.0, 11.0, INK_MUTED);
         }
-    }
+        widgets::jidu_icon_button(
+            ui,
+            uis,
+            cx + cw - 36.0,
+            cy + 2.0,
+            if uis.conn_details_open { Icon::ChevronDown } else { Icon::ChevronRight },
+            INK_MUTED,
+            false,
+            false,
+            true,
+            Action::ToggleConnDetails,
+        );
+        cy += 40.0 + gap;
+
+        if let Some(err) = &st.verify_error {
+            if !st.is_verified {
+                let h = error_banner(ui, uis, Rect::new(cx, cy, cw, 46.0), err, "Retry", Action::Verify);
+                cy += h + gap;
+            }
+        }
+
+        if uis.conn_details_open {
+            ui.rect(Rect::new(cx, cy, cw, 0.7), 0.0, BORDER_HAIR);
+            cy += 9.0;
+            kv_row(ui, cx, cy, cw, "Target Gateway", &st.target_host, INK_PRIMARY);
+            cy += 24.0;
+            kv_row(ui, cx, cy, cw, "Router Model", &st.model_text, INK_PRIMARY);
+            cy += 24.0;
+            kv_row(
+                ui,
+                cx,
+                cy,
+                cw,
+                "Root Account",
+                if st.is_verified { "uid=0 (root)" } else { "Unverified" },
+                if st.is_verified { ROOT_GREEN } else { INK_DIM },
+            );
+            cy += 24.0 + gap;
+        }
+
+        let row = Rect::new(cx, cy, cw, boot_h);
+        widgets::interactive_row_card(
+            ui,
+            uis,
+            row,
+            false,
+            FIBER_BLUE,
+            SURFACE2,
+            if st.is_verified { Action::ToggleBootSsh } else { Action::None },
+            None,
+            |ui, _ir| {
+                ui.rect(Rect::new(row.x + 12.0, row.y + 15.0, 28.0, 28.0), 8.0, if st.boot_ssh { ROOT_GREEN } else { SURFACE3 });
+                icons::draw(ui, Icon::Power, row.x + 18.0, row.y + 21.0, 16.0, WHITE);
+                ui.ellipsized("SSH on Boot", row.x + 50.0, row.y + 11.0, row.w - 118.0, 13.0, INK_PRIMARY);
+                ui.ellipsized("Auto-start dropbear daemon", row.x + 50.0, row.y + 30.0, row.w - 118.0, 11.0, INK_MUTED);
+                widgets::jidu_switch(ui, row.right() - 12.0 - 46.0, row.y + (row.h - 27.0) * 0.5, uis.boot_sw_t, st.is_verified);
+            },
+        );
+    })
 }
 
 fn telemetry_card(ui: &mut Ui, st: &AppState, uis: &UiState, x: f32, y: f32, w: f32, time: f32) -> f32 {
-    let inner = 16.0;
-    let cw = w - inner * 2.0;
-    let compact = st.compact_dashboard;
-    let tile_h = if compact { 90.0 } else { 138.0 };
-    let card_h = 14.0 + 36.0 + 10.0 + 38.0 + 12.0 + tile_h * 2.0 + 10.0 + 38.0 + 12.0 + 14.0;
-    ui.card(Rect::new(x, y, w, card_h));
-    let cx = x + inner;
-    let tint = if st.is_verified { ROOT_GREEN } else { INK_MUTED };
-    ui.rect(Rect::new(cx, y + 15.0, 36.0, 36.0), 10.0, with_alpha(SIGNAL_CYAN, 0.16));
-    icons::draw(ui, Icon::Gauge, cx + 8.0, y + 23.0, 20.0, SIGNAL_CYAN);
-    ui.ellipsized("System Telemetry", cx + 46.0, y + 14.0, cw - 146.0, 15.0, INK_PRIMARY);
-    let sub = if let Some(s) = st.ul_hist.last() {
-        format!("Updated {}", s.time_label)
-    } else if st.is_verified {
-        "Sampling…".to_string()
+    let pad = if st.compact_dashboard { 11.0 } else { 14.0 };
+    let gap = if st.compact_dashboard { 8.0 } else { 12.0 };
+    let cw = w - pad * 2.0;
+    let is_shimmer = st.verifying && st.telemetry_pulse == 0;
+    let tile1_h = 114.0;
+    let tile2_h = 126.0;
+    let sys_exp_h = if uis.expand_sys_tele { 34.0 + gap } else { 0.0 };
+    let net_exp_h = if uis.expand_net_tele { 52.0 + gap } else { 0.0 };
+    let body_h = if is_shimmer {
+        20.0 + gap + 68.0
     } else {
-        "Connect SSH to stream".to_string()
+        tile1_h + gap + sys_exp_h + tile2_h + net_exp_h
     };
-    ui.ellipsized(&sub, cx + 46.0, y + 34.0, cw - 146.0, 11.0, INK_MUTED);
-    let pause_x = cx + cw - 36.0 - 6.0 - 36.0;
-    icons::draw(ui, if st.telemetry_paused { Icon::Play } else { Icon::Stop }, pause_x + 9.0, y + 23.0, 18.0, if st.telemetry_paused { WARM_AMBER } else { INK_MUTED });
-    ui.hit(Action::ToggleTelemetryPause, Rect::new(pause_x, y + 14.0, 36.0, 36.0));
-    icons::draw(ui, Icon::Refresh, cx + cw - 36.0 + 9.0, y + 23.0, 18.0, if st.is_verified { FIBER_BLUE } else { INK_DIM });
-    ui.hit_if(st.is_verified, Action::SampleNow, Rect::new(cx + cw - 36.0, y + 14.0, 36.0, 36.0));
+    let card_h = pad + 36.0 + gap + 40.0 + gap + body_h + pad;
 
-    let mut cy = y + 14.0 + 36.0 + 10.0;
-    segmented(ui, Rect::new(cx, cy, cw, 38.0), &["30s Live", "2m Window", "10m History"], st.telemetry_range_idx, Action::SetRange);
-    cy += 38.0 + 12.0;
-    let tile_w = (cw - 10.0) * 0.5;
-    let cpu_vals: Vec<f32> = st.visible_samples(&st.cpu_hist).iter().map(|s| s.value).collect();
-    let ram_vals: Vec<f32> = st.visible_samples(&st.ram_hist).iter().map(|s| s.value).collect();
-    let dl_vals: Vec<f32> = st.visible_samples(&st.dl_hist).iter().map(|s| s.value).collect();
-    let ul_vals: Vec<f32> = st.visible_samples(&st.ul_hist).iter().map(|s| s.value).collect();
-    let loading = st.verifying || st.refreshing_cpu_ram || st.refreshing_net;
-    let cpu_detail: Vec<String> = if compact { vec![] } else { vec![format!("Samples: {}", cpu_vals.len())] };
-    let ram_detail: Vec<String> = if compact {
-        vec![]
-    } else {
-        vec![format!("RAM Total: {}", st.ram_total_label), format!("Load Avg: {}", st.load_text)]
-    };
-    let dl_detail: Vec<String> = if compact { vec![] } else { vec![format!("Uptime {}", st.uptime_text)] };
-    let range_label = ["30s", "2m", "10m"][st.telemetry_range_idx.min(2)];
-    let ul_detail: Vec<String> = if compact {
-        vec![]
-    } else {
-        vec![format!("Samples: {}", ul_vals.len()), format!("Range: {}", range_label)]
-    };
-    let cpu_val = if st.telemetry_pulse > 0 { format!("{:.1}%", st.cpu_raw) } else { st.cpu_text.clone() };
-    let ram_val = if st.telemetry_pulse > 0 {
-        format!("{} ({}%)", st.ram_used_label, st.ram_pct)
-    } else {
-        st.ram_text.clone()
-    };
-    stat_tile(ui, Rect::new(cx, cy, tile_w, tile_h), "CPU", &cpu_val, Icon::Cpu, SIGNAL_CYAN, &cpu_vals, Some(100.0), &cpu_detail, compact, loading && st.refreshing_cpu_ram, time);
-    stat_tile(ui, Rect::new(cx + tile_w + 10.0, cy, tile_w, tile_h), "Memory", &ram_val, Icon::Ram, FIBER_BLUE, &ram_vals, Some(100.0), &ram_detail, compact, loading && st.refreshing_cpu_ram, time);
-    cy += tile_h + 10.0;
-    stat_tile(ui, Rect::new(cx, cy, tile_w, tile_h), "Download", &st.dl_text, Icon::ArrowDown, ROOT_GREEN, &dl_vals, None, &dl_detail, compact, loading && st.refreshing_net, time);
-    stat_tile(ui, Rect::new(cx + tile_w + 10.0, cy, tile_w, tile_h), "Upload", &st.ul_text, Icon::ArrowUp, WARM_AMBER, &ul_vals, None, &ul_detail, compact, loading && st.refreshing_net, time);
-    cy += tile_h + 10.0;
-    let _ = (uis, tint);
-    widgets::button(ui, Rect::new(cx, cy, cw, 38.0), "Sample Now", Action::SampleNow, BtnKind::Blue, st.is_verified);
-    y + card_h
+    jidu_section_card(ui, uis, 0, 1, x, y, w, card_h, |ui, cy0| {
+        let cx = x + pad;
+        let mut cy = cy0 + pad;
+        ui.text("System Telemetry", cx, cy + 1.0, 14.0, INK_PRIMARY);
+        let sub = if let Some(s) = st.ul_hist.last() {
+            format!("Updated {}", s.time_label)
+        } else if st.is_verified {
+            "Sampling…".to_string()
+        } else {
+            "Connect SSH to stream".to_string()
+        };
+        ui.ellipsized(&sub, cx, cy + 20.0, cw - 86.0, 11.0, INK_MUTED);
+        widgets::jidu_icon_button(
+            ui,
+            uis,
+            cx + cw - 78.0,
+            cy,
+            if st.telemetry_paused { Icon::Play } else { Icon::Pause },
+            if st.telemetry_paused { WARM_AMBER } else { INK_MUTED },
+            false,
+            false,
+            true,
+            Action::ToggleTelemetryPause,
+        );
+        widgets::jidu_icon_button(
+            ui,
+            uis,
+            cx + cw - 36.0,
+            cy,
+            Icon::Refresh,
+            FIBER_BLUE,
+            st.refreshing_cpu_ram || st.refreshing_net,
+            false,
+            st.is_verified,
+            Action::SampleNow,
+        );
+        cy += 36.0 + gap;
+
+        segmented(
+            ui,
+            Rect::new(cx, cy, cw, 40.0),
+            &["30s Live", "2m Window", "10m History"],
+            st.telemetry_range_idx,
+            uis.seg_range_pos,
+            Action::SetRange,
+        );
+        cy += 40.0 + gap;
+
+        if is_shimmer {
+            shimmer(ui, Rect::new(cx, cy, cw * 0.5, 20.0), time);
+            shimmer(ui, Rect::new(cx, cy + 20.0 + gap, cw, 68.0), time + 0.15);
+            return;
+        }
+
+        let live = st.is_verified && !st.telemetry_paused;
+        let cpu_vals: Vec<f32> = st.visible_samples(&st.cpu_hist).iter().map(|s| s.value).collect();
+        let ram_vals: Vec<f32> = st.visible_samples(&st.ram_hist).iter().map(|s| s.value).collect();
+        let dl_samples = st.visible_samples(&st.dl_hist);
+        let ul_samples = st.visible_samples(&st.ul_hist);
+        let dl_vals: Vec<f32> = dl_samples.iter().map(|s| s.value).collect();
+        let ul_vals: Vec<f32> = ul_samples.iter().map(|s| s.value).collect();
+
+        let tw = (cw - 10.0) * 0.5;
+        let cpu_r = Rect::new(cx, cy, tw, tile1_h);
+        widgets::interactive_row_card(ui, uis, cpu_r, false, SIGNAL_CYAN, SURFACE2, Action::ToggleTelemetrySys, None, |ui, ir| {
+            icons::draw(ui, Icon::Cpu, ir.x, ir.y + 1.0, 14.0, SIGNAL_CYAN);
+            ui.text("CPU", ir.x + 19.0, ir.y, 11.0, INK_MUTED);
+            if st.refreshing_cpu_ram {
+                icons::draw_pulse_dot(ui, ir.right() - 6.0, ir.y + 7.0, SIGNAL_CYAN, true, time);
+            }
+            let cpu_s = if st.telemetry_pulse > 0 {
+                format!("{:.1}%", uis.anim_cpu)
+            } else {
+                st.cpu_text.clone()
+            };
+            ui.ellipsized(&cpu_s, ir.x, ir.y + 20.0, ir.w, 19.0, INK_PRIMARY);
+            let ch = Rect::new(ir.x, ir.bottom() - 42.0, ir.w, 42.0);
+            widgets::live_area_chart(ui, ch, &cpu_vals, SIGNAL_CYAN, live, Some(1.0), time);
+        });
+
+        let ram_r = Rect::new(cx + tw + 10.0, cy, tw, tile1_h);
+        widgets::interactive_row_card(ui, uis, ram_r, false, FIBER_BLUE, SURFACE2, Action::ToggleTelemetrySys, None, |ui, ir| {
+            icons::draw(ui, Icon::Gauge, ir.x, ir.y + 1.0, 14.0, FIBER_BLUE);
+            ui.text("Memory", ir.x + 19.0, ir.y, 11.0, INK_MUTED);
+            let ram_s = if st.telemetry_pulse > 0 {
+                format!("{} ({}%)", st.ram_used_label, uis.anim_ram_pct.round() as i32)
+            } else {
+                st.ram_text.clone()
+            };
+            ui.ellipsized(&ram_s, ir.x, ir.y + 22.0, ir.w, 14.0, INK_PRIMARY);
+            let ch = Rect::new(ir.x, ir.bottom() - 42.0, ir.w, 42.0);
+            widgets::live_area_chart(ui, ch, &ram_vals, FIBER_BLUE, live, Some(1.0), time);
+        });
+        cy += tile1_h + gap;
+
+        if uis.expand_sys_tele {
+            let sr = Rect::new(cx, cy, cw, 34.0);
+            ui.rect(sr, 10.0, SURFACE2);
+            ui.text(&format!("RAM Total: {}", st.ram_total_label), sr.x + 12.0, sr.y + 9.5, 11.0, INK_MUTED);
+            ui.text_r(&format!("Load Avg: {}", st.load_text), sr.right() - 12.0, sr.y + 9.5, 11.0, INK_PRIMARY);
+            cy += 34.0 + gap;
+        }
+
+        let dl_r = Rect::new(cx, cy, tw, tile2_h);
+        widgets::interactive_row_card(ui, uis, dl_r, false, ROOT_GREEN, SURFACE2, Action::ToggleTelemetryNet, None, |ui, ir| {
+            ui.text("Download", ir.x, ir.y, 11.0, ROOT_GREEN);
+            if let Some(s) = dl_samples.first() {
+                ui.text_r(&s.time_label, ir.right(), ir.y + 1.0, 9.0, INK_DIM);
+            }
+            let dl_s = if st.telemetry_pulse > 0 {
+                format!("{}/s", fmt_bytes((uis.anim_dl_kb.max(0.0) * 1024.0) as u64))
+            } else {
+                st.dl_text.clone()
+            };
+            ui.ellipsized(&dl_s, ir.x, ir.y + 18.0, ir.w, 15.0, INK_PRIMARY);
+            let ch = Rect::new(ir.x, ir.y + 42.0, ir.w, 38.0);
+            widgets::live_area_chart(ui, ch, &dl_vals, ROOT_GREEN, live, Some(1.0), time);
+            ui.ellipsized(&format!("Uptime {}", st.uptime_text), ir.x, ir.bottom() - 13.0, ir.w, 10.0, INK_MUTED);
+        });
+
+        let ul_r = Rect::new(cx + tw + 10.0, cy, tw, tile2_h);
+        widgets::interactive_row_card(ui, uis, ul_r, false, WARM_AMBER, SURFACE2, Action::ToggleTelemetryNet, None, |ui, ir| {
+            ui.text("Upload", ir.x, ir.y, 11.0, WARM_AMBER);
+            if let Some(s) = ul_samples.last() {
+                ui.text_r(&s.time_label, ir.right(), ir.y + 1.0, 9.0, INK_DIM);
+            }
+            let ul_s = if st.telemetry_pulse > 0 {
+                format!("{}/s", fmt_bytes((uis.anim_ul_kb.max(0.0) * 1024.0) as u64))
+            } else {
+                st.ul_text.clone()
+            };
+            ui.ellipsized(&ul_s, ir.x, ir.y + 18.0, ir.w, 15.0, INK_PRIMARY);
+            let ch = Rect::new(ir.x, ir.y + 42.0, ir.w, 38.0);
+            widgets::live_area_chart(ui, ch, &ul_vals, WARM_AMBER, live, Some(1.0), time);
+            ui.ellipsized(&format!("Samples: {}", dl_vals.len()), ir.x, ir.bottom() - 13.0, ir.w, 10.0, INK_MUTED);
+        });
+        cy += tile2_h;
+
+        if uis.expand_net_tele {
+            cy += gap;
+            let sr = Rect::new(cx, cy, cw, 52.0);
+            ui.rect(sr, 10.0, SURFACE2);
+            let range_txt = ["Last 30s", "Last 2m", "Last 10m"][st.telemetry_range_idx.min(2)];
+            ui.text(&format!("Range: {range_txt}"), sr.x + 12.0, sr.y + 19.0, 11.0, INK_MUTED);
+            let pw = widgets::jidu_pill_width("Sample Now", false);
+            widgets::jidu_pill_rect(
+                ui,
+                uis,
+                Rect::new(sr.right() - pw - 10.0, sr.y + 8.0, pw, 36.0),
+                "Sample Now",
+                None,
+                FIBER_BLUE,
+                false,
+                false,
+                false,
+                st.is_verified,
+                Action::SampleNow,
+            );
+        }
+    })
 }
 
-fn storage_card(ui: &mut Ui, st: &AppState, uis: &UiState, x: f32, y: f32, w: f32) -> f32 {
-    let inner = 16.0;
-    let cw = w - inner * 2.0;
+fn storage_card(ui: &mut Ui, st: &AppState, uis: &UiState, x: f32, y: f32, w: f32, time: f32) -> f32 {
+    let pad = if st.compact_dashboard { 11.0 } else { 14.0 };
+    let gap = if st.compact_dashboard { 8.0 } else { 12.0 };
+    let cw = w - pad * 2.0;
     let warn = st.disk_pct >= 85;
-    let detail_lines = if uis.show_disk_details && !st.disk_details.is_empty() {
-        wrap_text(&st.disk_details, 11.0, cw).len()
+    let det_lines = if uis.show_disk_details && !st.disk_details.is_empty() {
+        wrap_text(&st.disk_details, 10.0, cw - 20.0).len()
     } else {
         0
     };
-    let card_h = 14.0 + 36.0 + 10.0 + (if warn { 30.0 } else { 0.0 }) + 26.0 + 10.0 + 10.0 + 10.0 + 26.0 + 8.0
-        + if uis.show_disk_details { 8.0 + 1.0 + 10.0 + detail_lines as f32 * 16.0 + 6.0 } else { 0.0 }
-        + 14.0;
-    ui.card(Rect::new(x, y, w, card_h));
-    let cx = x + inner;
-    widgets::section_header(ui, cx, y + 15.0, cw, "Flash Storage", &format!("{} • {}", st.disk_text, st.disk_avail_text), Icon::Save, WARM_AMBER);
-    let mut cy = y + 14.0 + 36.0 + 10.0;
-    if warn {
-        ui.rect(Rect::new(cx, cy, cw, 26.0), 8.0, 0x1FF59E0B);
-        icons::draw(ui, Icon::Warning, cx + 7.0, cy + 6.0, 14.0, WARM_AMBER);
-        ui.text("Low flash storage remaining", cx + 27.0, cy + 6.0, 11.0, WARM_AMBER);
-        cy += 30.0;
-    }
-    let pct_label = format!("{}%", st.disk_pct);
-    ui.text("Root filesystem", cx, cy + 2.0, 12.0, INK_MUTED);
-    ui.text_r(&pct_label, cx + cw, cy - 2.0, if warn { 18.0 } else { 16.0 }, if warn { WARM_AMBER } else { INK_PRIMARY });
-    cy += 26.0;
-    widgets::progress(ui, Rect::new(cx, cy, cw, 10.0), st.disk_pct as f32 / 100.0, if warn { WARM_AMBER } else { SIGNAL_CYAN });
-    cy += 10.0 + 10.0;
-    let tap = Rect::new(cx, cy, cw, 26.0);
-    ui.text("Tap for partition breakdown", cx, cy + 3.0, 11.0, INK_DIM);
-    let toggle_label = if uis.show_disk_details { "Hide" } else { "Details" };
-    ui.text_r(toggle_label, cx + cw, cy + 3.0, 11.5, FIBER_BLUE);
-    ui.hit(Action::ToggleDiskDetails, tap);
-    cy += 26.0 + 8.0;
-    if uis.show_disk_details {
-        cy += 8.0;
-        ui.rect(Rect::new(cx, cy, cw, 1.0), 0.0, BORDER_HAIR);
-        cy += 10.0;
-        if st.disk_details.is_empty() {
-            ui.text("No partition detail available.", cx, cy, 11.0, INK_DIM);
+    let det_h = if uis.show_disk_details && !st.disk_details.is_empty() {
+        (det_lines as f32 * 14.5 + 20.0) + gap
+    } else {
+        0.0
+    };
+    let card_h = pad + 36.0 + gap + 8.0 + gap + 18.0 + det_h + pad;
+
+    jidu_section_card(ui, uis, 0, 2, x, y, w, card_h, |ui, cy0| {
+        let cx = x + pad;
+        let mut cy = cy0 + pad;
+        ui.text("Flash Storage", cx, cy + 1.0, 14.0, INK_PRIMARY);
+        let sub = if st.disk_avail_text != "—" {
+            format!("{} • {}", st.disk_text, st.disk_avail_text)
         } else {
-            let lines = wrap_text(&st.disk_details, 11.0, cw);
-            for l in lines {
-                ui.text(&l, cx, cy, 11.0, INK_MUTED);
-                cy += 16.0;
+            "Root filesystem".to_string()
+        };
+        ui.ellipsized(&sub, cx, cy + 20.0, cw - 68.0, 11.0, INK_MUTED);
+        let pct = uis.anim_disk_pct.round() as i32;
+        if warn {
+            let warn_a = 0.45 + 0.55 * ((time * std::f32::consts::PI / 0.9).sin() * 0.5 + 0.5);
+            icons::draw(ui, Icon::Warning, cx + cw - 54.0, cy + 8.0, 18.0, with_alpha(SYSTEM_RED, warn_a));
+        }
+        ui.text_r(&format!("{pct}%"), cx + cw, cy + 9.0, 13.0, if warn { SYSTEM_RED } else { INK_PRIMARY });
+        cy += 36.0 + gap;
+
+        let bar_col = if warn {
+            SYSTEM_RED
+        } else if st.disk_pct > 65 {
+            WARM_AMBER
+        } else {
+            FIBER_BLUE
+        };
+        widgets::progress(ui, Rect::new(cx, cy, cw, 8.0), (uis.anim_disk_pct / 100.0).clamp(0.0, 1.0), bar_col);
+        cy += 8.0 + gap;
+
+        let tap = Rect::new(cx, cy - 2.0, cw, 22.0);
+        ui.text(
+            if warn { "Low flash storage remaining" } else { "Tap for partition breakdown" },
+            cx,
+            cy,
+            11.0,
+            if warn { SYSTEM_RED } else { INK_MUTED },
+        );
+        ui.text_r(if uis.show_disk_details { "Hide" } else { "Details" }, cx + cw, cy, 11.0, FIBER_BLUE);
+        ui.hit(Action::ToggleDiskDetails, tap);
+        cy += 18.0 + gap;
+
+        if uis.show_disk_details && !st.disk_details.is_empty() {
+            let lines = wrap_text(&st.disk_details, 10.0, cw - 20.0);
+            let bh = lines.len() as f32 * 14.5 + 20.0;
+            let br = Rect::new(cx, cy, cw, bh);
+            ui.rect(br, 10.0, CONSOLE);
+            ui.stroke(br, 10.0, BORDER_HAIR, 0.8);
+            let mut ly = br.y + 10.0;
+            for l in &lines {
+                ui.text(l, br.x + 10.0, ly, 10.0, INK_MUTED);
+                ly += 14.5;
             }
         }
-    }
-    y + card_h
+    })
 }
 
 fn jailbreak_card(ui: &mut Ui, st: &AppState, uis: &UiState, x: f32, y: f32, w: f32, time: f32) -> f32 {
-    let inner = 16.0;
-    let cw = w - inner * 2.0;
-    let console_h = 130.0f32;
+    let pad = if st.compact_dashboard { 11.0 } else { 14.0 };
+    let gap = if st.compact_dashboard { 8.0 } else { 12.0 };
+    let cw = w - pad * 2.0;
     let show_ssh = st.is_jailbroken || st.is_verified;
-    let card_h = 14.0 + 36.0 + 10.0 + 60.0 + 12.0 + 46.0 + 12.0
-        + if st.busy && st.exploit_progress > 0.0 { 16.0 } else { 0.0 }
-        + 28.0 + console_h + if show_ssh { 12.0 + 48.0 } else { 0.0 }
-        + 14.0;
-    ui.card(Rect::new(x, y, w, card_h));
-    let cx = x + inner;
-    widgets::section_header(ui, cx, y + 15.0, cw, "Jailbreak Exploit", "Router WCGI unlock pipeline", Icon::Power, VIOLET);
-    if st.busy {
-        let pct = format!("{}%", (st.exploit_progress * 100.0).round() as i32);
-        let bw = text_width(&pct, 10.0) + 20.0;
-        widgets::badge(ui, cx + cw - bw, y + 22.0, &pct, FIBER_BLUE, true);
-    }
-    let mut cy = y + 14.0 + 36.0 + 10.0;
-    let gap = 10.0;
-    let fw1 = (cw - gap) * 1.15 / 2.0;
-    let fw2 = (cw - gap) - fw1;
-    let shake = shake_offset(time, uis.jailbreak_shake_t);
-    let fx1 = cx + shake;
-    super::label(ui, "Router URL", fx1, cy, INK_MUTED);
-    super::label(ui, "Admin Pass", cx + fw1 + gap + shake, cy, INK_MUTED);
-    let fr1 = Rect::new(fx1, cy + 17.0, fw1, 43.0);
-    let fr2 = Rect::new(cx + fw1 + gap + shake, cy + 17.0, fw2, 43.0);
-    widgets::field(ui, fr1, &st.url_input, "https://192.168.31.1", uis.is_open(FieldId::Url), FieldId::Url, false, false, uis.blink_on);
-    widgets::field(ui, fr2, &st.pass_input, "Admin Pass", uis.is_open(FieldId::AdminPass), FieldId::AdminPass, false, true, uis.blink_on);
-    cy += 60.0 + 6.0;
-    let label = if st.busy { "Running Exploit…" } else { "Start Jailbreak" };
-    let br = Rect::new(cx, cy, cw, 46.0);
-    let a = if st.busy { 0.55 } else { 1.0 };
-    ui.grad(br, 12.0, with_alpha(SYSTEM_RED, a), with_alpha(mix(SYSTEM_RED, 0xFF000000, 0.25), a));
-    ui.stroke(br, 12.0, with_alpha(RIM_TOP, a), 0.9);
-    icons::draw(ui, Icon::Power, cx + cw * 0.5 - text_width(label, 14.0) * 0.5 - 24.0, cy + 13.0, 20.0, WHITE);
-    ui.text_c(label, cx + cw * 0.5 + 6.0, cy + 14.0, 14.0, WHITE);
-    if !st.busy {
-        ui.hit(Action::StartExploit, br);
-    }
-    cy += 46.0 + 12.0;
-    if st.busy && st.exploit_progress > 0.0 {
-        widgets::progress(ui, Rect::new(cx, cy, cw, 5.0), st.exploit_progress, SYSTEM_RED);
-        cy += 16.0;
-    }
-    let con_r = Rect::new(cx, cy, cw, 28.0 + console_h);
-    ui.rect(con_r, 14.0, CONSOLE);
-    ui.stroke(con_r, 14.0, BORDER_HAIR, 0.8);
-    ui.rect(Rect::new(cx, cy, cw, 28.0), 14.0, SURFACE2);
-    ui.rect(Rect::new(cx, cy + 14.0, cw, 14.0), 0.0, SURFACE2);
-    ui.text("Exploit Console", cx + 10.0, cy + 7.0, 11.0, INK_MUTED);
-    let hint = format!("{} lines • Tap to resize", st.logs.len());
-    ui.text_r(&hint, cx + cw - 10.0, cy + 7.0, 10.0, INK_DIM);
-    ui.hit(Action::ResizeConsole, Rect::new(cx, cy, cw, 28.0));
-    cy += 28.0;
-    let lh = 15.0;
-    let fit = ((console_h - 16.0) / lh).floor().max(1.0) as usize;
-    let start = st.logs.len().saturating_sub(fit);
-    let list: Vec<String> = st.logs.iter().skip(start).cloned().collect();
-    let box_r = Rect::new(cx + 10.0, cy, cw - 20.0, console_h - 8.0);
-    ui.with_clip(box_r, |ui| {
-        let mut ly = cy + 6.0;
-        for line in &list {
-            let shown = ellipsize(line, 11.0, box_r.w);
-            if let Some(color) = log_color(line) {
-                ui.text(&shown, box_r.x, ly, 11.0, color);
-            } else {
-                ui.text(&shown, box_r.x, ly, 11.0, 0xFF86EFAC);
-            }
-            ly += lh;
-        }
-    });
-    cy += console_h;
-    if show_ssh {
-        cy += 12.0;
-        let row = Rect::new(cx, cy, cw, 48.0);
-        ui.rect(row, 12.0, SURFACE2);
-        ui.stroke(row, 12.0, BORDER_HAIR, 0.8);
-        let cmd = format!("ssh root@{}", st.target_host);
-        ui.ellipsized(&cmd, row.x + 12.0, row.y + 15.0, row.w - 64.0, 12.0, SIGNAL_CYAN);
-        let copied = time < uis.copy_ack_until;
-        let ir = Rect::new(row.right() - 48.0, row.y + 6.0, 36.0, 36.0);
-        ui.rect(ir, 10.0, if copied { 0x2222C55E } else { SURFACE3 });
-        ui.stroke(ir, 10.0, if copied { 0x6622C55E } else { BORDER_HAIR }, 0.8);
-        icons::draw(ui, if copied { Icon::Check } else { Icon::Copy }, ir.x + 9.0, ir.y + 9.0, 18.0, if copied { ROOT_GREEN } else { INK_PRIMARY });
-        ui.hit(Action::CopySshCommand, ir);
-    }
-    y + card_h
-}
-
-fn log_color(line: &str) -> Option<u32> {
-    let low = line.to_ascii_lowercase();
-    if low.contains("[err]") || low.contains("fail") || low.contains("error") {
-        Some(SYSTEM_RED)
-    } else if low.contains("warn") {
-        Some(WARM_AMBER)
-    } else if low.contains("ok") || low.contains("online") || low.contains("verified") {
-        Some(ROOT_GREEN)
+    let con_h = uis.exploit_log_h;
+    let body_h = if uis.unlock_card_open {
+        let prog_h = if st.busy && st.exploit_progress > 0.0 { 6.0 + gap } else { 0.0 };
+        let ssh_h = if show_ssh { gap + 48.0 } else { 0.0 };
+        gap + 66.0 + gap + 44.0 + gap + prog_h + 28.0 + con_h + ssh_h
     } else {
-        None
-    }
+        0.0
+    };
+    let card_h = pad + 26.0 + body_h + pad;
+
+    jidu_section_card(ui, uis, 0, 3, x, y, w, card_h, |ui, cy0| {
+        let cx = x + pad;
+        let mut cy = cy0 + pad;
+        ui.text("Jailbreak Exploit", cx, cy + 2.0, 14.0, INK_PRIMARY);
+        if st.busy {
+            let pct = format!("{}%", (st.exploit_progress * 100.0).round() as i32);
+            let bw = text_width(&pct, 10.0) + 34.0;
+            widgets::jidu_status_badge(ui, cx + cw - 28.0 - bw, cy + 1.0, &pct, FIBER_BLUE, true, time);
+        }
+        icons::draw(
+            ui,
+            if uis.unlock_card_open { Icon::ChevronDown } else { Icon::ChevronRight },
+            cx + cw - 20.0,
+            cy + 2.0,
+            20.0,
+            INK_MUTED,
+        );
+        ui.hit(Action::ToggleUnlockCard, Rect::new(cx, cy - 4.0, cw, 30.0));
+        if !uis.unlock_card_open {
+            return;
+        }
+        cy += 26.0 + gap;
+
+        let fgap = 10.0;
+        let fw1 = (cw - fgap) * 1.15 / 2.0;
+        let fw2 = (cw - fgap) - fw1;
+        let shake = shake_offset(time, uis.jailbreak_shake_t);
+        ui.text("Router URL", cx + shake, cy, 12.0, INK_MUTED);
+        ui.text("Admin Pass", cx + fw1 + fgap + shake, cy, 12.0, INK_MUTED);
+        widgets::jidu_field(
+            ui,
+            uis,
+            Rect::new(cx + shake, cy + 22.0, fw1, 44.0),
+            &st.url_input,
+            "https://192.168.31.1",
+            FieldId::Url,
+            false,
+            false,
+        );
+        widgets::jidu_field(
+            ui,
+            uis,
+            Rect::new(cx + fw1 + fgap + shake, cy + 22.0, fw2, 44.0),
+            &st.pass_input,
+            "Password",
+            FieldId::AdminPass,
+            true,
+            false,
+        );
+        cy += 66.0 + gap;
+
+        widgets::jidu_primary_button(
+            ui,
+            uis,
+            Rect::new(cx, cy, cw, 44.0),
+            if st.busy { "Running Exploit…" } else { "Start Jailbreak" },
+            Some(Icon::Overview),
+            SYSTEM_RED,
+            st.busy,
+            !st.busy,
+            Action::StartExploit,
+        );
+        cy += 44.0 + gap;
+
+        if st.busy && st.exploit_progress > 0.0 {
+            widgets::progress(ui, Rect::new(cx, cy, cw, 6.0), st.exploit_progress, SYSTEM_RED);
+            cy += 6.0 + gap;
+        }
+
+        let con_r = Rect::new(cx, cy, cw, 28.0 + con_h);
+        ui.rect(con_r, 14.0, CONSOLE);
+        ui.stroke(con_r, 14.0, BORDER_HAIR, 0.8);
+        ui.rect(Rect::new(cx, cy, cw, 28.0), 14.0, SURFACE2);
+        ui.rect(Rect::new(cx, cy + 14.0, cw, 14.0), 0.0, SURFACE2);
+        ui.text("Exploit Console", cx + 10.0, cy + 7.0, 11.0, INK_MUTED);
+        ui.text_r(&format!("{} lines • Tap to resize", st.logs.len()), cx + cw - 10.0, cy + 7.0, 10.0, INK_DIM);
+        ui.hit(Action::ResizeConsole, Rect::new(cx, cy, cw, 28.0));
+        cy += 28.0;
+        let lh = 15.0;
+        let fit = ((con_h - 20.0) / lh).floor().max(1.0) as usize;
+        let start = st.logs.len().saturating_sub(fit);
+        let box_r = Rect::new(cx + 10.0, cy, cw - 20.0, con_h);
+        ui.with_clip(box_r, |ui| {
+            let mut ly = cy + 8.0;
+            for line in st.logs.iter().skip(start) {
+                let shown = ellipsize(line, 11.0, box_r.w);
+                ui.text(&shown, box_r.x, ly, 11.0, 0xFF86EFAC);
+                ly += lh;
+            }
+        });
+        cy += con_h;
+
+        if show_ssh {
+            cy += gap;
+            let row = Rect::new(cx, cy, cw, 48.0);
+            ui.rect(row, 12.0, SURFACE2);
+            ui.stroke(row, 12.0, BORDER_HAIR, 0.8);
+            ui.ellipsized(&format!("ssh root@{}", st.target_host), row.x + 12.0, row.y + 16.0, row.w - 60.0, 12.0, SIGNAL_CYAN);
+            let copied = time < uis.copy_ack_until;
+            widgets::jidu_icon_button(
+                ui,
+                uis,
+                row.right() - 42.0,
+                row.y + 6.0,
+                Icon::Copy,
+                INK_PRIMARY,
+                false,
+                copied,
+                true,
+                Action::CopySshCommand,
+            );
+        }
+    })
 }

@@ -38,13 +38,54 @@ pub struct UiState {
     pub page_velocity: f32,
     pub widgets_open: bool,
     pub conn_details_open: bool,
+    pub unlock_card_open: bool,
+    pub expand_sys_tele: bool,
+    pub expand_net_tele: bool,
+    pub show_https_tooltip: bool,
+    pub expanded_fw_rule: Option<String>,
+    pub expanded_diag_idx: Option<usize>,
+    pub reveal_fields: HashSet<FieldId>,
+    pub log_expanded: bool,
+    pub exploit_log_h: f32,
     pub show_disk_details: bool,
     pub show_diag_history: bool,
     pub show_fm_search: bool,
     pub show_svc_history: bool,
     pub show_svc_log: bool,
+    pub term_show_search: bool,
     pub term_show_history: bool,
     pub term_show_style: bool,
+    pub ime_visible: bool,
+    pub dock_vis: f32,
+    pub hdr_screen: usize,
+    pub hdr_prev: usize,
+    pub hdr_t: f32,
+    pub tab_visited: [bool; 5],
+    pub tab_enter_t: [f32; 5],
+    pub banner_t: f32,
+    pub banner_check_t: f32,
+    pub last_banner_text: String,
+    pub last_banner_color: u32,
+    pub last_banner_ok: bool,
+    pub seg_range_pos: f32,
+    pub seg_net_pos: f32,
+    pub boot_sw_t: f32,
+    pub led_sw_t: f32,
+    pub anim_cpu: f32,
+    pub anim_ram_pct: f32,
+    pub anim_dl_kb: f32,
+    pub anim_ul_kb: f32,
+    pub anim_disk_pct: f32,
+    pub anim_dev_count: f32,
+    pub overlay_t: f32,
+    pub sheet_drag_y: f32,
+    pub sheet_snap_y: f32,
+    pub diag_copy_ack_until: f32,
+    pub fm_path_ack_until: f32,
+    pub term_copy_ack_until: f32,
+    pub press_rect: Option<Rect>,
+    pub press_pos: (f32, f32),
+    pub press_t: f32,
     pub expanded_devices: HashSet<String>,
     pub dialog: Dialog,
     pub block_ip: String,
@@ -91,13 +132,54 @@ impl UiState {
             page_velocity: 0.0,
             widgets_open: false,
             conn_details_open: false,
+            unlock_card_open: true,
+            expand_sys_tele: false,
+            expand_net_tele: false,
+            show_https_tooltip: false,
+            expanded_fw_rule: None,
+            expanded_diag_idx: None,
+            reveal_fields: HashSet::new(),
+            log_expanded: false,
+            exploit_log_h: 130.0,
             show_disk_details: false,
             show_diag_history: false,
             show_fm_search: false,
             show_svc_history: false,
-            show_svc_log: true,
-            term_show_history: true,
-            term_show_style: true,
+            show_svc_log: false,
+            term_show_search: false,
+            term_show_history: false,
+            term_show_style: false,
+            ime_visible: false,
+            dock_vis: 0.0,
+            hdr_screen: 0,
+            hdr_prev: 0,
+            hdr_t: 1.0,
+            tab_visited: [true, false, false, false, false],
+            tab_enter_t: [0.0, 0.0, 0.0, 0.0, 0.0],
+            banner_t: 0.0,
+            banner_check_t: 0.0,
+            last_banner_text: String::new(),
+            last_banner_color: 0xFF22C55E,
+            last_banner_ok: true,
+            seg_range_pos: 0.0,
+            seg_net_pos: 0.0,
+            boot_sw_t: 0.0,
+            led_sw_t: 0.0,
+            anim_cpu: 0.0,
+            anim_ram_pct: 0.0,
+            anim_dl_kb: 0.0,
+            anim_ul_kb: 0.0,
+            anim_disk_pct: 0.0,
+            anim_dev_count: 0.0,
+            overlay_t: 0.0,
+            sheet_drag_y: 0.0,
+            sheet_snap_y: 0.0,
+            diag_copy_ack_until: 0.0,
+            fm_path_ack_until: 0.0,
+            term_copy_ack_until: 0.0,
+            press_rect: None,
+            press_pos: (0.0, 0.0),
+            press_t: 0.0,
             expanded_devices: HashSet::new(),
             dialog: Dialog::None,
             block_ip: String::new(),
@@ -146,6 +228,32 @@ impl UiState {
 
     pub fn is_open(&self, id: FieldId) -> bool {
         self.focus == Some(id)
+    }
+
+    pub fn press_frac(&self, r: Rect) -> f32 {
+        let Some(pr) = self.press_rect else {
+            return 0.0;
+        };
+        if (pr.x - r.x).abs() < 2.0
+            && (pr.y - r.y).abs() < 2.0
+            && (pr.w - r.w).abs() < 2.0
+            && (pr.h - r.h).abs() < 2.0
+        {
+            self.press_t
+        } else {
+            0.0
+        }
+    }
+
+    pub fn card_enter(&self, tab: usize, index: usize) -> (f32, f32, f32) {
+        let raw = self.tab_enter_t.get(tab).copied().unwrap_or(1.0);
+        let delay = (index.min(4) as f32) * 0.032;
+        let t = ((raw - delay) / 0.28).clamp(0.0, 1.0);
+        let ease = 1.0 - (1.0 - t).powi(3);
+        let alpha = ease;
+        let dy = (1.0 - ease) * 14.0;
+        let scale = 0.988 + ease * 0.012;
+        (alpha, dy, scale)
     }
 }
 

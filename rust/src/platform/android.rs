@@ -104,6 +104,152 @@ mod jni_ctx {
         let s = jni::objects::JString::from(o);
         env.get_string(&s).ok().map(|x| x.into())
     }
+
+    pub fn dimen_px<'a>(env: &mut jni::JNIEnv<'a>, act: &JObject<'a>, key: &str) -> i32 {
+        let Some(res) = call_obj(env, act, "getResources", "()Landroid/content/res/Resources;", &[]) else {
+            return 0;
+        };
+        let Some(k) = jstr(env, key) else { return 0; };
+        let Some(tp) = jstr(env, "dimen") else { return 0; };
+        let Some(pkg) = jstr(env, "android") else { return 0; };
+        let Ok(id) = env
+            .call_method(
+                &res,
+                "getIdentifier",
+                "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)I",
+                &[JValue::Object(&k), JValue::Object(&tp), JValue::Object(&pkg)],
+            )
+            .and_then(|v| v.i())
+        else {
+            return 0;
+        };
+        if id <= 0 {
+            return 0;
+        }
+        env.call_method(&res, "getDimensionPixelSize", "(I)I", &[JValue::Int(id)])
+            .and_then(|v| v.i())
+            .unwrap_or(0)
+    }
+
+    pub fn window_insets_px() -> Option<(f32, f32, bool)> {
+        with_env(|env| -> Option<(f32, f32, bool)> {
+            let c = ctx()?;
+            let act = activity_obj(env, c)?;
+            let win = call_obj(env, &act, "getWindow", "()Landroid/view/Window;", &[])?;
+            let decor = call_obj(env, &win, "getDecorView", "()Landroid/view/View;", &[])?;
+            let root = call_obj(env, &decor, "getRootWindowInsets", "()Landroid/view/WindowInsets;", &[]);
+            let sdk = android_activity::AndroidApp::sdk_version();
+            if let Some(wi) = root {
+                if !wi.is_null() {
+                    if sdk >= 30 {
+                        let sys_m = env
+                            .call_static_method("android/view/WindowInsets$Type", "systemBars", "()I", &[])
+                            .and_then(|v| v.i())
+                            .unwrap_or(7);
+                        let cut_m = env
+                            .call_static_method("android/view/WindowInsets$Type", "displayCutout", "()I", &[])
+                            .and_then(|v| v.i())
+                            .unwrap_or(128);
+                        let ime_m = env
+                            .call_static_method("android/view/WindowInsets$Type", "ime", "()I", &[])
+                            .and_then(|v| v.i())
+                            .unwrap_or(8);
+                        let bars = env
+                            .call_method(&wi, "getInsets", "(I)Landroid/graphics/Insets;", &[JValue::Int(sys_m | cut_m)])
+                            .ok()?
+                            .l()
+                            .ok()?;
+                        let top = env.get_field(&bars, "top", "I").and_then(|v| v.i()).unwrap_or(0);
+                        let bot = env.get_field(&bars, "bottom", "I").and_then(|v| v.i()).unwrap_or(0);
+                        let ime_vis = env
+                            .call_method(&wi, "isVisible", "(I)Z", &[JValue::Int(ime_m)])
+                            .and_then(|v| v.z())
+                            .unwrap_or(false);
+                        let ime_bot = env
+                            .call_method(&wi, "getInsets", "(I)Landroid/graphics/Insets;", &[JValue::Int(ime_m)])
+                            .ok()
+                            .and_then(|v| v.l().ok())
+                            .and_then(|i| env.get_field(&i, "bottom", "I").and_then(|v| v.i()).ok())
+                            .unwrap_or(0);
+                        return Some((top.max(0) as f32, bot.max(0) as f32, ime_vis || ime_bot > bot + 4));
+                    }
+                    let mut top = env
+                        .call_method(&wi, "getSystemWindowInsetTop", "()I", &[])
+                        .and_then(|v| v.i())
+                        .unwrap_or(0);
+                    let bot_sys = env
+                        .call_method(&wi, "getSystemWindowInsetBottom", "()I", &[])
+                        .and_then(|v| v.i())
+                        .unwrap_or(0);
+                    if sdk >= 28 {
+                        if let Some(cut) = call_obj(env, &wi, "getDisplayCutout", "()Landroid/view/DisplayCutout;", &[]) {
+                            if !cut.is_null() {
+                                let ctop = env
+                                    .call_method(&cut, "getSafeInsetTop", "()I", &[])
+                                    .and_then(|v| v.i())
+                                    .unwrap_or(0);
+                                top = top.max(ctop);
+                            }
+                        }
+                    }
+                    let nav_h = dimen_px(env, &act, "navigation_bar_height");
+                    let ime_vis = bot_sys > (nav_h.max(48) * 3 / 2);
+                    let bot = if ime_vis { nav_h } else { bot_sys };
+                    return Some((top.max(0) as f32, bot.max(0) as f32, ime_vis));
+                }
+            }
+            let st_h = dimen_px(env, &act, "status_bar_height");
+            let nav_h = dimen_px(env, &act, "navigation_bar_height");
+            Some((st_h.max(0) as f32, nav_h.max(0) as f32, false))
+        })
+        .flatten()
+    }
+
+    pub fn enable_high_refresh_rate() {
+        with_env(|env| -> Option<()> {
+            let c = ctx()?;
+            let act = activity_obj(env, c)?;
+            let win = call_obj(env, &act, "getWindow", "()Landroid/view/Window;", &[])?;
+            let sdk = android_activity::AndroidApp::sdk_version();
+            let disp = if sdk >= 30 {
+                call_obj(env, &act, "getDisplay", "()Landroid/view/Display;", &[])?
+            } else {
+                let wm = call_obj(env, &act, "getWindowManager", "()Landroid/view/WindowManager;", &[])?;
+                call_obj(env, &wm, "getDefaultDisplay", "()Landroid/view/Display;", &[])?
+            };
+            if disp.is_null() {
+                return None;
+            }
+            let cur = call_obj(env, &disp, "getMode", "()Landroid/view/Display$Mode;", &[])?;
+            let cur_id = env.get_method_id("android/view/Display$Mode", "getModeId", "()I").ok()?;
+            let _ = cur_id;
+            let best_id_cur = env.call_method(&cur, "getModeId", "()I", &[]).and_then(|v| v.i()).ok()?;
+            let cw = env.call_method(&cur, "getPhysicalWidth", "()I", &[]).and_then(|v| v.i()).ok()?;
+            let ch = env.call_method(&cur, "getPhysicalHeight", "()I", &[]).and_then(|v| v.i()).ok()?;
+            let mut max_hz = env.call_method(&cur, "getRefreshRate", "()F", &[]).and_then(|v| v.f()).unwrap_or(60.0);
+            let mut best_id = best_id_cur;
+            let modes_obj = call_obj(env, &disp, "getSupportedModes", "()[Landroid/view/Display$Mode;", &[])?;
+            let modes: jni::objects::JObjectArray = modes_obj.into();
+            let len = env.get_array_length(&modes).ok()?;
+            for i in 0..len {
+                let Ok(m) = env.get_object_array_element(&modes, i) else { continue; };
+                let mw = env.call_method(&m, "getPhysicalWidth", "()I", &[]).and_then(|v| v.i()).unwrap_or(0);
+                let mh = env.call_method(&m, "getPhysicalHeight", "()I", &[]).and_then(|v| v.i()).unwrap_or(0);
+                let hz = env.call_method(&m, "getRefreshRate", "()F", &[]).and_then(|v| v.f()).unwrap_or(0.0);
+                let mid = env.call_method(&m, "getModeId", "()I", &[]).and_then(|v| v.i()).unwrap_or(best_id);
+                if mw == cw && mh == ch && hz > max_hz {
+                    max_hz = hz;
+                    best_id = mid;
+                }
+            }
+            if best_id != best_id_cur {
+                let lp = call_obj(env, &win, "getAttributes", "()Landroid/view/WindowManager$LayoutParams;", &[])?;
+                env.set_field(&lp, "preferredDisplayModeId", "I", JValue::Int(best_id)).ok()?;
+                env.call_method(&win, "setAttributes", "(Landroid/view/WindowManager$LayoutParams;)V", &[JValue::Object(&lp)]).ok()?;
+            }
+            Some(())
+        });
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -151,6 +297,16 @@ impl AndroidPlatform {
     #[cfg(feature = "android-app")]
     pub fn ime_state() -> (bool, bool, Option<(f32, f32)>) {
         jni_ctx::ime_state()
+    }
+
+    #[cfg(feature = "android-app")]
+    pub fn window_insets_px() -> Option<(f32, f32, bool)> {
+        jni_ctx::window_insets_px()
+    }
+
+    #[cfg(feature = "android-app")]
+    pub fn enable_high_refresh_rate() {
+        jni_ctx::enable_high_refresh_rate();
     }
 
     fn resolve_dir(&self, cache: bool) -> PathBuf {
