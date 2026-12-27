@@ -54,7 +54,10 @@ fn char_advance(f: &FontRef<'static>, size: f32, c: char) -> f32 {
     }
 }
 
-pub fn text_width(text: &str, size: f32) -> f32 {
+pub fn text_width_styled(text: &str, size: f32, mono: bool) -> f32 {
+    if mono {
+        return text.chars().filter(|&c| c != '\n' && c != '\r').count() as f32 * size * 0.58;
+    }
     let f = font();
     let tbl = ascii_advances();
     let mut sum = 0.0f32;
@@ -69,17 +72,20 @@ pub fn text_width(text: &str, size: f32) -> f32 {
     sum
 }
 
-pub fn ellipsize(text: &str, size: f32, max_w: f32) -> String {
-    let f = font();
-    let full = text_width(text, size);
-    if full <= max_w {
+pub fn text_width(text: &str, size: f32) -> f32 {
+    text_width_styled(text, size, false)
+}
+
+pub fn ellipsize_styled(text: &str, size: f32, max_w: f32, mono: bool) -> String {
+    if text_width_styled(text, size, mono) <= max_w {
         return text.to_string();
     }
-    let dw = char_advance(f, size, '…');
+    let f = font();
+    let dw = if mono { size * 0.58 } else { char_advance(f, size, '…') };
     let mut out = String::with_capacity(text.len().min(64));
     let mut w = 0.0f32;
     for c in text.chars() {
-        let cw = char_advance(f, size, c);
+        let cw = if mono { size * 0.58 } else { char_advance(f, size, c) };
         if w + cw + dw > max_w {
             break;
         }
@@ -88,6 +94,10 @@ pub fn ellipsize(text: &str, size: f32, max_w: f32) -> String {
     }
     out.push('…');
     out
+}
+
+pub fn ellipsize(text: &str, size: f32, max_w: f32) -> String {
+    ellipsize_styled(text, size, max_w, false)
 }
 
 pub fn wrap_text(text: &str, size: f32, max_w: f32) -> Vec<String> {
@@ -218,6 +228,8 @@ pub enum Draw {
         color: u32,
         text: String,
         align: u8,
+        weight: u8,
+        mono: bool,
         clip: Option<Rect>,
     },
     Wheel {
@@ -270,6 +282,7 @@ pub struct Ui {
     pub hits: Vec<Hit>,
     pub layer: Layer,
     pub clip: Option<Rect>,
+    pub hit_clip: Option<Rect>,
     pub vw: f32,
     pub vh: f32,
     pub top_inset: f32,
@@ -290,6 +303,7 @@ impl Ui {
             hits: Vec::new(),
             layer: Layer::Bg,
             clip: None,
+            hit_clip: None,
             vw,
             vh,
             top_inset,
@@ -502,8 +516,8 @@ impl Ui {
         });
     }
 
-    pub fn text(&mut self, text: &str, x: f32, y: f32, size: f32, color: u32) -> f32 {
-        let w = text_width(text, size);
+    pub fn text_styled(&mut self, text: &str, x: f32, y: f32, size: f32, color: u32, align: u8, weight: u8, mono: bool) -> f32 {
+        let w = text_width_styled(text, size, mono);
         let c = self.xf_col(color);
         if text.is_empty() || (c >> 24) == 0 {
             return w;
@@ -515,44 +529,48 @@ impl Ui {
             size: size * self.xf_scale(),
             color: c,
             text: text.to_string(),
-            align: 0,
+            align,
+            weight,
+            mono,
             clip: self.clip_of(),
         });
         w
     }
 
+    pub fn text(&mut self, text: &str, x: f32, y: f32, size: f32, color: u32) -> f32 {
+        self.text_styled(text, x, y, size, color, 0, 0, false)
+    }
+
+    pub fn text_sb(&mut self, text: &str, x: f32, y: f32, size: f32, color: u32) -> f32 {
+        self.text_styled(text, x, y, size, color, 0, 1, false)
+    }
+
+    pub fn text_b(&mut self, text: &str, x: f32, y: f32, size: f32, color: u32) -> f32 {
+        self.text_styled(text, x, y, size, color, 0, 2, false)
+    }
+
+    pub fn text_mono(&mut self, text: &str, x: f32, y: f32, size: f32, color: u32) -> f32 {
+        self.text_styled(text, x, y, size, color, 0, 0, true)
+    }
+
     pub fn text_c(&mut self, text: &str, cx: f32, y: f32, size: f32, color: u32) {
-        let c = self.xf_col(color);
-        if text.is_empty() || (c >> 24) == 0 {
-            return;
-        }
-        let (px, py) = self.xf_pt(cx, y);
-        self.push(Draw::Text {
-            x: px,
-            y: py,
-            size: size * self.xf_scale(),
-            color: c,
-            text: text.to_string(),
-            align: 1,
-            clip: self.clip_of(),
-        });
+        self.text_styled(text, cx, y, size, color, 1, 0, false);
+    }
+
+    pub fn text_c_sb(&mut self, text: &str, cx: f32, y: f32, size: f32, color: u32) {
+        self.text_styled(text, cx, y, size, color, 1, 1, false);
     }
 
     pub fn text_r(&mut self, text: &str, rx: f32, y: f32, size: f32, color: u32) {
-        let c = self.xf_col(color);
-        if text.is_empty() || (c >> 24) == 0 {
-            return;
-        }
-        let (px, py) = self.xf_pt(rx, y);
-        self.push(Draw::Text {
-            x: px,
-            y: py,
-            size: size * self.xf_scale(),
-            color: c,
-            text: text.to_string(),
-            align: 2,
-            clip: self.clip_of(),
-        });
+        self.text_styled(text, rx, y, size, color, 2, 0, false);
+    }
+
+    pub fn text_r_sb(&mut self, text: &str, rx: f32, y: f32, size: f32, color: u32) {
+        self.text_styled(text, rx, y, size, color, 2, 1, false);
+    }
+
+    pub fn text_r_mono(&mut self, text: &str, rx: f32, y: f32, size: f32, color: u32) {
+        self.text_styled(text, rx, y, size, color, 2, 0, true);
     }
 
     pub fn para(&mut self, text: &str, x: f32, y: f32, max_w: f32, size: f32, lh: f32, color: u32) -> f32 {
@@ -615,6 +633,11 @@ impl Ui {
             return;
         }
         let rr = Rect::new(r.x + self.translate_x, r.y + self.translate_y, r.w, r.h);
+        if let Some(hc) = self.hit_clip {
+            if !hc.contains(rr.x + rr.w * 0.5, rr.y + rr.h * 0.5) {
+                return;
+            }
+        }
         self.hits.push(Hit {
             rect: rr,
             action,
@@ -628,6 +651,11 @@ impl Ui {
             return;
         }
         let rr = Rect::new(r.x + self.translate_x, r.y + self.translate_y, r.w, r.h);
+        if let Some(hc) = self.hit_clip {
+            if !hc.contains(rr.x + rr.w * 0.5, rr.y + rr.h * 0.5) {
+                return;
+            }
+        }
         self.hits.push(Hit {
             rect: rr,
             action,
@@ -640,6 +668,17 @@ impl Ui {
         if cond {
             self.hit(action, r);
         }
+    }
+
+    pub fn with_hit_clip<F: FnOnce(&mut Self)>(&mut self, rect: Rect, f: F) {
+        let prev = self.hit_clip;
+        let rr = self.xf_rect(rect);
+        self.hit_clip = Some(match prev {
+            Some(p) => p.intersect(&rr),
+            None => rr,
+        });
+        f(self);
+        self.hit_clip = prev;
     }
 
     pub fn with_clip<F: FnOnce(&mut Self)>(&mut self, rect: Rect, f: F) {
@@ -655,8 +694,12 @@ impl Ui {
 
     pub fn ellipsized(&mut self, text: &str, x: f32, y: f32, max_w: f32, size: f32, color: u32) -> f32 {
         let s = ellipsize(text, size, max_w.max(0.0));
-        self.text(&s, x, y, size, color);
-        text_width(&s, size)
+        self.text(&s, x, y, size, color)
+    }
+
+    pub fn ellipsized_w(&mut self, text: &str, x: f32, y: f32, max_w: f32, size: f32, color: u32, weight: u8, mono: bool) -> f32 {
+        let s = ellipsize_styled(text, size, max_w.max(0.0), mono);
+        self.text_styled(&s, x, y, size, color, 0, weight, mono)
     }
 
     pub fn ellipsized_r(&mut self, text: &str, rx: f32, y: f32, max_w: f32, size: f32, color: u32) {

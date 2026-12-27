@@ -1614,13 +1614,10 @@ impl App {
         let w = self.width;
         let top = self.top_inset;
         let header_h = HEADER_H;
-        ui.blur_shaped(Rect::new(0.0, 0.0, w, top + 64.0), 13.0, 0x3A08090C, 0.0, true);
-        ui.grad(
-            Rect::new(0.0, 0.0, w, top + 64.0),
-            0.0,
-            0xEB08090C,
-            0x0008090C,
-        );
+        ui.blur_shaped(Rect::new(0.0, 0.0, w, top + 64.0), 14.0, 0x2208090C, 0.0, true);
+        let split_y = top + 34.0;
+        ui.grad(Rect::new(0.0, 0.0, w, split_y), 0.0, 0xEB08090C, 0x9908090C);
+        ui.grad(Rect::new(0.0, split_y, w, (top + 64.0 - split_y).max(1.0)), 0.0, 0x9908090C, 0x0008090C);
         let active_scroll = self.uis.scroll_off(self.screen_scroll_id());
         let parallax_y = -(active_scroll * 0.05).min(12.0) * 0.25;
         let hdr_base_y = top + 14.0 + parallax_y;
@@ -1631,14 +1628,14 @@ impl App {
             let old_sc = 1.0 - 0.04 * ease;
             let old_y = hdr_base_y - 10.0 * ease;
             ui.with_xform(16.0, old_y + 12.0, old_sc, 1.0 - ease, |ui| {
-                ui.text(old_title, 16.0, old_y, 20.0, INK_PRIMARY);
+                ui.text_sb(old_title, 16.0, old_y, 20.0, INK_PRIMARY);
             });
         }
         let title = Screen::from_index(self.uis.hdr_screen).title();
         let new_sc = 0.94 + 0.06 * ease;
         let new_y = hdr_base_y + 10.0 * (1.0 - ease);
         ui.with_xform(16.0, new_y + 12.0, new_sc, ease, |ui| {
-            ui.text(title, 16.0, new_y, 20.0, INK_PRIMARY);
+            ui.text_sb(title, 16.0, new_y, 20.0, INK_PRIMARY);
         });
 
         let pill_w = 78.0;
@@ -1734,9 +1731,8 @@ impl App {
         let dock = Rect::new(dx, bottom - DOCK_H, dw, DOCK_H);
         ui.with_alpha(vis, |ui| {
             let shadow = Rect::new(dock.x - 1.5, dock.y + 3.0, dock.w + 3.0, dock.h + 4.0);
-            ui.rect(shadow, 28.0, 0x42000000);
-            ui.blur_shaped(dock, 16.0, 0x44000000, 26.0, false);
-            ui.rect(dock, 26.0, 0xD8141720);
+            ui.rect(shadow, 28.0, 0x46000000);
+            ui.blur_shaped(dock, 18.0, 0x9C141720, 26.0, false);
             ui.stroke(dock, 26.0, RIM_BOTTOM, 0.9);
             ui.rect(Rect::new(dock.x + 18.0, dock.y + 0.5, (dock.w - 36.0).max(0.0), 1.0), 0.5, RIM_TOP);
             let inner = dock.inset(4.0, 4.0);

@@ -139,6 +139,7 @@ pub fn draw(ui: &mut Ui, st: &AppState, uis: &UiState, ctx: &mut FrameCtx) {
     }
 
     let list_vp = Rect::new(0.0, list_top, ui.vw, (vp.bottom() - list_top).max(1.0));
+    let list_clip = Rect::new(0.0, list_top, ui.vw, (ui.vh - list_top).max(1.0));
     let visible = visible_entries(&st.fm_entries, &st.fm_search, st.fm_sort_idx);
 
     if st.loading_files && st.fm_entries.is_empty() {
@@ -162,8 +163,9 @@ pub fn draw(ui: &mut Ui, st: &AppState, uis: &UiState, ctx: &mut FrameCtx) {
 
     let off = uis.scroll_off(ScrollId::Files);
     let mut total_h = 0.0f32;
-    ui.with_clip(list_vp, |ui| {
-        ui.translate_y = -off;
+    ui.with_hit_clip(list_vp, |ui| {
+        ui.with_clip(list_clip, |ui| {
+            ui.translate_y = -off;
         let mut ly = list_top;
         for e in &visible {
             let row_h = 58.0;
@@ -238,6 +240,7 @@ pub fn draw(ui: &mut Ui, st: &AppState, uis: &UiState, ctx: &mut FrameCtx) {
             ly += row_h + 6.0;
         }
         total_h = ly - list_top + 6.0;
+        });
     });
     ui.translate_y = 0.0;
     ctx.record_scroll(ScrollId::Files, total_h, list_vp.h);

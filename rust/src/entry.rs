@@ -170,11 +170,11 @@ impl Root {
         }
         let moving = (app.uis.page_pos - app.uis.page_target as f32).abs() > 0.002 || app.is_dragging_pager();
         let motion_dp = if moving {
-            (app.uis.page_velocity * 0.75 * 5.0).clamp(0.0, 5.0)
+            (app.uis.page_velocity * 7.0).clamp(0.0, 7.0)
         } else {
             0.0
         };
-        let motion = if motion_dp > 0.8 {
+        let motion = if motion_dp > 0.45 {
             motion_dp * app.scale
         } else {
             0.0

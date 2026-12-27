@@ -11,10 +11,12 @@ use crate::network::firewall::filter_rules;
 
 pub fn draw(ui: &mut Ui, st: &AppState, uis: &UiState, ctx: &mut FrameCtx) {
     let vp = Rect::new(0.0, ctx.content_top, ui.vw, (ctx.content_bottom - ctx.content_top).max(1.0));
+    let full = Rect::new(0.0, 0.0, ui.vw, ui.vh);
     let off = uis.scroll_off(ScrollId::Network);
     let mut total_h = 0.0f32;
-    ui.with_clip(vp, |ui| {
-        ui.translate_y = -off;
+    ui.with_hit_clip(vp, |ui| {
+        ui.with_clip(full, |ui| {
+            ui.translate_y = -off;
         let x = PAD;
         let w = ui.vw - PAD * 2.0;
         let mut y = vp.y + 4.0 + uis.pull_offset * 0.55;
@@ -36,6 +38,7 @@ pub fn draw(ui: &mut Ui, st: &AppState, uis: &UiState, ctx: &mut FrameCtx) {
             NetSection::Diagnostics => y = diagnostics_tab(ui, st, uis, ctx, x, y, w),
         }
         total_h = y - vp.y + 10.0;
+        });
     });
     ui.translate_y = 0.0;
     ctx.record_scroll(ScrollId::Network, total_h, vp.h);

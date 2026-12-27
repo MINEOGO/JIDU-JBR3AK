@@ -67,12 +67,12 @@ pub fn jidu_primary_button(
                 let al = 0.2 + 0.8 * (k as f32 / 8.0);
                 ui.circle(icx + ang.cos() * 6.0, icy + ang.sin() * 6.0, 1.5, with_alpha(WHITE, al));
             }
-            ui.text(&ellipsize(label, sz, r.w - 36.0), sx + 26.0, ty, sz, WHITE);
+            ui.ellipsized_w(&ellipsize(label, sz, r.w - 36.0), sx + 26.0, ty, r.w - 36.0, sz, WHITE, 1, false);
         } else if let Some(ico) = icon {
             icons::draw(ui, ico, sx, cy - 9.0, 18.0, WHITE);
-            ui.text(&ellipsize(label, sz, r.w - 36.0), sx + 26.0, ty, sz, WHITE);
+            ui.ellipsized_w(&ellipsize(label, sz, r.w - 36.0), sx + 26.0, ty, r.w - 36.0, sz, WHITE, 1, false);
         } else {
-            ui.text_c(&ellipsize(label, sz, r.w - 14.0), cx, ty, sz, WHITE);
+            ui.text_c_sb(&ellipsize(label, sz, r.w - 14.0), cx, ty, sz, WHITE);
         }
     });
     if active {
@@ -142,15 +142,15 @@ pub fn jidu_pill_rect(
                 let al = 0.2 + 0.8 * (k as f32 / 8.0);
                 ui.circle(icx + ang.cos() * 5.2, cy + ang.sin() * 5.2, 1.3, with_alpha(tint, al));
             }
-            ui.ellipsized(label, sx + 21.0, ty, (r.right() - 8.0 - (sx + 21.0)).max(8.0), sz, fg);
+            ui.ellipsized_w(label, sx + 21.0, ty, (r.right() - 8.0 - (sx + 21.0)).max(8.0), sz, fg, 1, false);
         } else if verified {
             icons::draw_check_progress(ui, sx, cy - 7.5, 15.0, ROOT_GREEN, 1.0);
-            ui.ellipsized(label, sx + 21.0, ty, (r.right() - 8.0 - (sx + 21.0)).max(8.0), sz, fg);
+            ui.ellipsized_w(label, sx + 21.0, ty, (r.right() - 8.0 - (sx + 21.0)).max(8.0), sz, fg, 1, false);
         } else if let Some(ico) = icon {
             icons::draw(ui, ico, sx, cy - 7.5, 15.0, fg);
-            ui.ellipsized(label, sx + 21.0, ty, (r.right() - 8.0 - (sx + 21.0)).max(8.0), sz, fg);
+            ui.ellipsized_w(label, sx + 21.0, ty, (r.right() - 8.0 - (sx + 21.0)).max(8.0), sz, fg, 1, false);
         } else {
-            ui.text_c(&ellipsize(label, sz, r.w - 14.0), cx, ty, sz, fg);
+            ui.text_c_sb(&ellipsize(label, sz, r.w - 14.0), cx, ty, sz, fg);
         }
     });
     if active {
@@ -196,6 +196,23 @@ pub fn jidu_icon_button(
     enabled: bool,
     action: Action,
 ) {
+    let rot = if spinning { uis.time * std::f32::consts::TAU * 1.1 } else { 0.0 };
+    jidu_icon_button_rot(ui, uis, x, y, icon, tint, rot, show_check, enabled, action);
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn jidu_icon_button_rot(
+    ui: &mut Ui,
+    uis: &UiState,
+    x: f32,
+    y: f32,
+    icon: Icon,
+    tint: u32,
+    rot_rad: f32,
+    show_check: bool,
+    enabled: bool,
+    action: Action,
+) {
     let r = Rect::new(x, y, 36.0, 36.0);
     let (sc, _) = if enabled { apply_press(ui, uis, r, 0.91) } else { (1.0, false) };
     let cx = x + 18.0;
@@ -216,8 +233,7 @@ pub fn jidu_icon_button(
         if show_check {
             icons::draw_check_progress(ui, x + 10.0, y + 10.0, 16.0, ROOT_GREEN, 1.0);
         } else {
-            let rot = if spinning { uis.time * std::f32::consts::TAU * 1.1 } else { 0.0 };
-            icons::draw_rot(ui, icon, x + 9.5, y + 9.5, 17.0, if enabled { tint } else { INK_DIM }, rot);
+            icons::draw_rot(ui, icon, x + 9.5, y + 9.5, 17.0, if enabled { tint } else { INK_DIM }, rot_rad);
         }
     });
     if enabled {
@@ -528,9 +544,9 @@ pub fn jidu_status_badge(ui: &mut Ui, x: f32, y: f32, text: &str, color: u32, br
     ui.stroke(r, 8.0, with_alpha(color, 0.35), 0.7);
     if breathing {
         icons::draw_pulse_dot(ui, x + 13.0, y + 11.0, color, true, time);
-        ui.text(text, x + 23.0, y + 5.0, size, color);
+        ui.text_sb(text, x + 23.0, y + 5.0, size, color);
     } else {
-        ui.text_c(text, x + w * 0.5, y + 5.0, size, color);
+        ui.text_c_sb(text, x + w * 0.5, y + 5.0, size, color);
     }
     w
 }
@@ -603,35 +619,53 @@ pub fn live_area_chart(
         pts.push((r.x + i as f32 * step_x, r.y + pad + usable_h * (1.0 - v)));
     }
     let base_y = r.y + r.h;
-    let sub = 3usize;
-    let mut prev = pts[0];
-    let strip_w = (step_x / sub as f32) + 0.6;
-    for i in 1..count {
-        let p0 = pts[i - 1];
-        let p1 = pts[i];
-        let mid_x = (p0.0 + p1.0) * 0.5;
-        for s in 1..=sub {
-            let t = s as f32 / sub as f32;
-            let mt = 1.0 - t;
-            let cx = mt * mt * mt * p0.0
-                + 3.0 * mt * mt * t * mid_x
-                + 3.0 * mt * t * t * mid_x
-                + t * t * t * p1.0;
-            let cy = mt * mt * mt * p0.1
-                + 3.0 * mt * mt * t * p0.1
-                + 3.0 * mt * t * t * p1.1
-                + t * t * t * p1.1;
-            let col_h = (base_y - cy).max(0.0);
-            if col_h > 0.5 {
-                ui.grad(
-                    Rect::new(cx - strip_w * 0.5, cy, strip_w, col_h),
-                    0.0,
-                    with_alpha(accent, 0.24),
-                    with_alpha(accent, 0.01),
-                );
+    if values.is_empty() || pts.windows(2).all(|w| (w[0].1 - w[1].1).abs() < 0.05) {
+        let fy = pts[0].1;
+        let fill_h = (base_y - fy).max(0.0);
+        if fill_h > 0.5 {
+            ui.grad(Rect::new(r.x, fy, r.w, fill_h), 0.0, with_alpha(accent, 0.24), with_alpha(accent, 0.01));
+        }
+        ui.rect(Rect::new(r.x, fy - 1.0, r.w, 2.0), 1.0, accent);
+    } else {
+        let sub = 3usize;
+        let mut prev = pts[0];
+        let strip_w = (step_x / sub as f32) + 0.6;
+        for i in 1..count {
+            let p0 = pts[i - 1];
+            let p1 = pts[i];
+            if (p0.1 - p1.1).abs() < 0.05 {
+                let col_h = (base_y - p0.1).max(0.0);
+                if col_h > 0.5 {
+                    ui.grad(Rect::new(p0.0, p0.1, (p1.0 - p0.0).max(0.5), col_h), 0.0, with_alpha(accent, 0.24), with_alpha(accent, 0.01));
+                }
+                ui.rect(Rect::new(p0.0, p0.1 - 1.0, (p1.0 - p0.0).max(0.5), 2.0), 1.0, accent);
+                prev = p1;
+                continue;
             }
-            ui.line(prev.0, prev.1, cx, cy, 2.0, accent);
-            prev = (cx, cy);
+            let mid_x = (p0.0 + p1.0) * 0.5;
+            for s in 1..=sub {
+                let t = s as f32 / sub as f32;
+                let mt = 1.0 - t;
+                let cx = mt * mt * mt * p0.0
+                    + 3.0 * mt * mt * t * mid_x
+                    + 3.0 * mt * t * t * mid_x
+                    + t * t * t * p1.0;
+                let cy = mt * mt * mt * p0.1
+                    + 3.0 * mt * mt * t * p0.1
+                    + 3.0 * mt * t * t * p1.1
+                    + t * t * t * p1.1;
+                let col_h = (base_y - cy).max(0.0);
+                if col_h > 0.5 {
+                    ui.grad(
+                        Rect::new(cx - strip_w * 0.5, cy, strip_w, col_h),
+                        0.0,
+                        with_alpha(accent, 0.24),
+                        with_alpha(accent, 0.01),
+                    );
+                }
+                ui.line(prev.0, prev.1, cx, cy, 2.0, accent);
+                prev = (cx, cy);
+            }
         }
     }
     if !values.is_empty() {

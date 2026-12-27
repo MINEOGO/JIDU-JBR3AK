@@ -142,25 +142,30 @@ mod jni_ctx {
             if let Some(wi) = root {
                 if !wi.is_null() {
                     if sdk >= 30 {
-                        let sys_m = env
-                            .call_static_method("android/view/WindowInsets$Type", "systemBars", "()I", &[])
+                        let st_m = env
+                            .call_static_method("android/view/WindowInsets$Type", "statusBars", "()I", &[])
                             .and_then(|v| v.i())
-                            .unwrap_or(7);
-                        let cut_m = env
-                            .call_static_method("android/view/WindowInsets$Type", "displayCutout", "()I", &[])
+                            .unwrap_or(1);
+                        let nav_m = env
+                            .call_static_method("android/view/WindowInsets$Type", "navigationBars", "()I", &[])
                             .and_then(|v| v.i())
-                            .unwrap_or(128);
+                            .unwrap_or(2);
                         let ime_m = env
                             .call_static_method("android/view/WindowInsets$Type", "ime", "()I", &[])
                             .and_then(|v| v.i())
                             .unwrap_or(8);
-                        let bars = env
-                            .call_method(&wi, "getInsets", "(I)Landroid/graphics/Insets;", &[JValue::Int(sys_m | cut_m)])
+                        let st_ins = env
+                            .call_method(&wi, "getInsets", "(I)Landroid/graphics/Insets;", &[JValue::Int(st_m)])
                             .ok()?
                             .l()
                             .ok()?;
-                        let top = env.get_field(&bars, "top", "I").and_then(|v| v.i()).unwrap_or(0);
-                        let bot = env.get_field(&bars, "bottom", "I").and_then(|v| v.i()).unwrap_or(0);
+                        let nav_ins = env
+                            .call_method(&wi, "getInsets", "(I)Landroid/graphics/Insets;", &[JValue::Int(nav_m)])
+                            .ok()?
+                            .l()
+                            .ok()?;
+                        let top = env.get_field(&st_ins, "top", "I").and_then(|v| v.i()).unwrap_or(0);
+                        let bot = env.get_field(&nav_ins, "bottom", "I").and_then(|v| v.i()).unwrap_or(0);
                         let ime_vis = env
                             .call_method(&wi, "isVisible", "(I)Z", &[JValue::Int(ime_m)])
                             .and_then(|v| v.z())

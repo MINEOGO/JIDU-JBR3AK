@@ -80,6 +80,54 @@ impl SshClient {
         self
     }
 
+    async fn authenticate(&self, handle: &mut Handle<AcceptAnyKey>) -> Result<(), SshError> {
+        if self.password.is_empty() {
+            if let Ok(res) = tokio::time::timeout(CONNECT_TIMEOUT, handle.authenticate_none(self.user.clone())).await {
+                if let Ok(r) = res {
+                    if r.success() {
+                        return Ok(());
+                    }
+                }
+            }
+        }
+        let pw_res = tokio::time::timeout(
+            CONNECT_TIMEOUT,
+            handle.authenticate_password(self.user.clone(), self.password.clone()),
+        )
+        .await
+        .map_err(|_| SshError::Timeout("auth"))?
+        .map_err(|e| SshError::Auth(e.to_string()))?;
+        if pw_res.success() {
+            return Ok(());
+        }
+        if let Ok(Ok(mut ki)) = tokio::time::timeout(
+            CONNECT_TIMEOUT,
+            handle.authenticate_keyboard_interactive_start(self.user.clone(), None),
+        )
+        .await
+        {
+            for _ in 0..4 {
+                match ki {
+                    russh::client::KeyboardInteractiveAuthResponse::Success => return Ok(()),
+                    russh::client::KeyboardInteractiveAuthResponse::InfoRequest { prompts, .. } => {
+                        let answers = vec![self.password.clone(); prompts.len()];
+                        match tokio::time::timeout(
+                            CONNECT_TIMEOUT,
+                            handle.authenticate_keyboard_interactive_respond(answers),
+                        )
+                        .await
+                        {
+                            Ok(Ok(next)) => ki = next,
+                            _ => break,
+                        }
+                    }
+                    russh::client::KeyboardInteractiveAuthResponse::Failure { .. } => break,
+                }
+            }
+        }
+        Err(SshError::Auth("password rejected".to_string()))
+    }
+
     pub async fn exec(&self, command: &str) -> Result<String, SshError> {
         let started = Instant::now();
         let config = Arc::new(client::Config {
@@ -94,16 +142,7 @@ impl SshClient {
                 .map_err(|_| SshError::Timeout("connect"))?
                 .map_err(|e| SshError::Connect(e.to_string()))?;
 
-        let auth = tokio::time::timeout(
-            CONNECT_TIMEOUT,
-            handle.authenticate_password(self.user.clone(), self.password.clone()),
-        )
-        .await
-        .map_err(|_| SshError::Timeout("auth"))?
-        .map_err(|e| SshError::Auth(e.to_string()))?;
-        if !auth.success() {
-            return Err(SshError::Auth("password rejected".to_string()));
-        }
+        self.authenticate(&mut handle).await?;
 
         let mut channel = handle
             .channel_open_session()
@@ -192,7 +231,6 @@ mod tests {
 
     #[tokio::test]
     async fn closed_local_port_reports_closed() {
-
         assert!(!port_open("127.0.0.1", 1, Duration::from_millis(150)).await);
     }
 }

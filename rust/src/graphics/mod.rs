@@ -101,7 +101,7 @@ struct GlyphAtlas {
     pen_x: u32,
     pen_y: u32,
     row_h: u32,
-    map: HashMap<(char, u32), GlyphSlot>,
+    map: HashMap<(char, u32, u8), GlyphSlot>,
     icons: HashMap<(u16, u32), GlyphSlot>,
     uploads: Vec<GlyphUpload>,
     need_reset: bool,
@@ -157,8 +157,8 @@ impl GlyphAtlas {
         Some((x, y))
     }
 
-    fn slot(&mut self, ch: char, size_phys: f32) -> GlyphSlot {
-        let key = (ch, (size_phys * 4.0).round().clamp(4.0, 8192.0) as u32);
+    fn slot(&mut self, ch: char, size_phys: f32, weight: u8) -> GlyphSlot {
+        let key = (ch, (size_phys * 4.0).round().clamp(4.0, 8192.0) as u32, weight.min(2));
         if let Some(s) = self.map.get(&key) {
             return *s;
         }
@@ -166,7 +166,8 @@ impl GlyphAtlas {
         let font = crate::ui::draw::font();
         let sf = font.as_scaled(PxScale::from(s));
         let gid = font.glyph_id(ch);
-        let advance = sf.h_advance(gid);
+        let extra_adv = if weight == 2 { 0.045 * s } else if weight == 1 { 0.025 * s } else { 0.0 };
+        let advance = sf.h_advance(gid) + extra_adv;
         let mut slot = GlyphSlot {
             u0: 0.0,
             v0: 0.0,
@@ -180,23 +181,50 @@ impl GlyphAtlas {
         };
         if let Some(og) = font.outline_glyph(gid.with_scale_and_position(PxScale::from(s), ab_glyph::point(0.0, 0.0))) {
             let b = og.px_bounds();
-            let gw = b.width();
-            let gh = b.height();
-            if gw > 0.0 && gh > 0.0 {
-                let (gwu, ghu) = (gw as u32, gh as u32);
+            let raw_w = b.width() as u32;
+            let raw_h = b.height() as u32;
+            if raw_w > 0 && raw_h > 0 {
+                let pad_r = if weight == 2 { 2 } else if weight == 1 { 1 } else { 0 };
+                let gwu = raw_w + pad_r;
+                let ghu = raw_h + if weight == 2 { 1 } else { 0 };
                 if let Some((ax, ay)) = self.alloc(gwu, ghu) {
-                    let mut data = vec![0u8; (gwu * ghu) as usize];
+                    let mut raw = vec![0u8; (raw_w * raw_h) as usize];
                     og.draw(|x, y, c| {
-                        if x < gwu && y < ghu {
-                            data[(y * gwu + x) as usize] = (c.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
+                        if x < raw_w && y < raw_h {
+                            raw[(y * raw_w + x) as usize] = (c.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
                         }
                     });
+                    let data = if weight == 0 {
+                        raw
+                    } else {
+                        let mut bold = vec![0u8; (gwu * ghu) as usize];
+                        let k1 = if weight == 2 { 0.88f32 } else { 0.55f32 };
+                        for y in 0..ghu {
+                            for x in 0..gwu {
+                                let at = |ix: i32, iy: i32| -> f32 {
+                                    if ix >= 0 && iy >= 0 && (ix as u32) < raw_w && (iy as u32) < raw_h {
+                                        raw[(iy as u32 * raw_w + ix as u32) as usize] as f32
+                                    } else {
+                                        0.0
+                                    }
+                                };
+                                let x0 = x as i32;
+                                let y0 = y as i32;
+                                let mut v = at(x0, y0).max(at(x0 - 1, y0) * k1);
+                                if weight == 2 {
+                                    v = v.max(at(x0 - 2, y0) * 0.42).max(at(x0, y0 - 1) * 0.30);
+                                }
+                                bold[(y * gwu + x) as usize] = v.clamp(0.0, 255.0) as u8;
+                            }
+                        }
+                        bold
+                    };
                     let px = ax + 1;
                     let py = ay + 1;
                     slot.off_x = b.min.x;
                     slot.off_y = b.min.y;
-                    slot.w = gw;
-                    slot.h = gh;
+                    slot.w = gwu as f32;
+                    slot.h = ghu as f32;
                     let sz = self.size as f32;
                     slot.u0 = px as f32 / sz;
                     slot.v0 = py as f32 / sz;
@@ -834,7 +862,7 @@ impl Renderer {
             dst: [0.0, 0.0, sw, sh],
             uv: [0.0, 0.0, 1.0, 1.0],
             clamp_uv: [0.0, 0.0, 1.0, 1.0],
-            params: [0.0, 0.0, 0.0, 0.0],
+            params: [4.0, motion_px.max(0.0), 0.0, 0.0],
             tint: [0.0; 4],
             misc: [0.0; 4],
         };
@@ -858,8 +886,8 @@ impl Renderer {
                     tint: [0.0; 4],
                     misc: [0.0; 4],
                 };
-                let step_x = (radius * scale * 0.115 / self.blur_w as f32).clamp(0.0, 0.1);
-                let step_y = (radius * scale * 0.115 / self.blur_h as f32).clamp(0.0, 0.1);
+                let step_x = (radius * 0.24 / pw).clamp(0.002, 0.11);
+                let step_y = (radius * 0.24 / ph).clamp(0.002, 0.11);
                 let blur_h = PassData {
                     dst: [0.0, 0.0, self.blur_w as f32, self.blur_h as f32],
                     uv: [0.0, 0.0, 1.0, 1.0],
@@ -900,7 +928,7 @@ impl Renderer {
             dst: [0.0, 0.0, sw, sh],
             uv: [0.0, 0.0, 1.0, 1.0],
             clamp_uv: [0.0, 0.0, 1.0, 1.0],
-            params: [4.0, motion_px.max(0.0), 0.0, 0.0],
+            params: [0.0, 0.0, 0.0, 0.0],
             tint: [0.0; 4],
             misc: [if self.surface_is_srgb { 0.0 } else { 1.0 }, 0.0, 0.0, 0.0],
         };
@@ -1239,12 +1267,14 @@ fn push_draw(atlas: &mut GlyphAtlas, d: &Draw, scale: f32, full: Rect, out: &mut
             color,
             text,
             align,
+            weight,
+            mono,
             clip,
         } => {
             if text.is_empty() || ((*color >> 24) & 0xFF) == 0 {
                 return;
             }
-            emit_text(atlas, text, *x, *y, *size, *color, *align, *clip, scale, full, out);
+            emit_text(atlas, text, *x, *y, *size, *color, *align, *weight, *mono, *clip, scale, full, out);
         }
         Draw::Wheel {
             cx,
@@ -1299,13 +1329,15 @@ fn emit_text(
     size: f32,
     color: u32,
     align: u8,
+    weight: u8,
+    mono: bool,
     clip: Option<Rect>,
     scale: f32,
     full: Rect,
     out: &mut Vec<Inst>,
 ) {
     let cl = clip.unwrap_or(full);
-    let tw = crate::ui::draw::text_width(text, size);
+    let tw = crate::ui::draw::text_width_styled(text, size, mono);
     let start_x = if align == 1 {
         x - tw * 0.5
     } else if align == 2 {
@@ -1317,6 +1349,7 @@ fn emit_text(
     let font = crate::ui::draw::font();
     let sf = font.as_scaled(PxScale::from(qphys));
     let ascent = sf.ascent();
+    let mono_adv = qphys * 0.58;
     let mut pen_x = start_x * scale;
     let start_px = pen_x;
     let mut baseline = y * scale + ascent;
@@ -1330,9 +1363,11 @@ fn emit_text(
         if ch == '\r' {
             continue;
         }
-        let slot = atlas.slot(ch, qphys);
+        let slot = atlas.slot(ch, qphys, weight);
+        let cell_adv = if mono { mono_adv } else { slot.advance };
+        let cell_off = if mono { (mono_adv - slot.advance) * 0.5 } else { 0.0 };
         if slot.w > 0.0 && slot.h > 0.0 {
-            let gx = (pen_x + slot.off_x) / scale;
+            let gx = (pen_x + cell_off + slot.off_x) / scale;
             let gy = (baseline + slot.off_y) / scale;
             let gw = slot.w / scale;
             let gh = slot.h / scale;
@@ -1350,7 +1385,7 @@ fn emit_text(
                 }
             }
         }
-        pen_x += slot.advance;
+        pen_x += cell_adv;
     }
 }
 
@@ -1582,22 +1617,20 @@ fn fs_pass(v: POut) -> @location(0) vec4<f32> {
     let mode = i32(pu.params.x + 0.5);
     if (mode == 4) {
         let motion = pu.params.y;
-        if (motion < 0.5) {
-            let c = textureSample(src_tex, src_samp, v.uvout);
-            return vec4<f32>(srgb_out(c.rgb), 1.0);
+        if (motion < 0.8) {
+            return vec4<f32>(textureSample(src_tex, src_samp, v.uvout).rgb, 1.0);
         }
-        let stp = motion / pg.screen.x / 3.0;
+        let stp = motion / pg.screen.x / 6.0;
         var acc = vec3<f32>(0.0);
         var wsum = 0.0;
-        for (var i = -3; i <= 3; i = i + 1) {
+        for (var i = -6; i <= 6; i = i + 1) {
             let fi = f32(i);
-            let wt = 1.0 - abs(fi) / 4.0;
+            let wt = exp(-0.5 * (fi / 2.8) * (fi / 2.8));
             let ux = clamp(v.uvout.x + fi * stp, 0.0, 1.0);
             acc = acc + textureSample(src_tex, src_samp, vec2<f32>(ux, v.uvout.y)).rgb * wt;
             wsum = wsum + wt;
         }
-        let c = acc / wsum;
-        return vec4<f32>(srgb_out(c), 1.0);
+        return vec4<f32>(acc / wsum, 1.0);
     }
     let w = v.pos.xy * pg.screen / pg.pixel;
     if (mode == 3) {
@@ -1618,16 +1651,16 @@ fn fs_pass(v: POut) -> @location(0) vec4<f32> {
         let uv = mix(pu.uv.xy, pu.uv.zw, clamp(f, vec2<f32>(0.0), vec2<f32>(1.0)));
         let c = textureSample(src_tex, src_samp, uv);
         let rgb = mix(c.rgb, pu.tint.rgb, pu.tint.a);
-        let fade = select(1.0, 1.0 - smoothstep(0.0, 1.0, clamp(f.y, 0.0, 1.0)), pu.misc.y > 0.5);
+        let fade = select(1.0, 1.0 - smoothstep(0.08, 1.0, clamp(f.y, 0.0, 1.0)), pu.misc.y > 0.5);
         return vec4<f32>(rgb, cov * fade);
     }
     if (mode == 1 || mode == 2) {
         let stp = pu.params.yz;
         var acc = vec3<f32>(0.0);
         var wsum = 0.0;
-        for (var i = -4; i <= 4; i = i + 1) {
+        for (var i = -5; i <= 5; i = i + 1) {
             let fi = f32(i);
-            let wt = exp(-0.5 * (fi / 2.2) * (fi / 2.2));
+            let wt = exp(-0.5 * (fi / 2.5) * (fi / 2.5));
             let u = clamp(v.uvout + stp * fi, pu.uv.xy, pu.uv.zw);
             acc = acc + textureSample(src_tex, src_samp, u).rgb * wt;
             wsum = wsum + wt;
@@ -1636,6 +1669,6 @@ fn fs_pass(v: POut) -> @location(0) vec4<f32> {
     }
     let u = mix(pu.uv.xy, pu.uv.zw, v.uvout);
     let c = textureSample(src_tex, src_samp, u);
-    return vec4<f32>(c.rgb, 1.0);
+    return vec4<f32>(srgb_out(c.rgb), 1.0);
 }
 "#;

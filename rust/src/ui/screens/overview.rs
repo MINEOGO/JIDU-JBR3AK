@@ -10,10 +10,12 @@ use crate::models::fmt_bytes;
 
 pub fn draw(ui: &mut Ui, st: &AppState, uis: &UiState, ctx: &mut FrameCtx) {
     let vp = Rect::new(0.0, ctx.content_top, ui.vw, (ctx.content_bottom - ctx.content_top).max(1.0));
+    let full = Rect::new(0.0, 0.0, ui.vw, ui.vh);
     let off = uis.scroll_off(ScrollId::Overview);
     let mut total_h = 0.0f32;
-    ui.with_clip(vp, |ui| {
-        ui.translate_y = -off;
+    ui.with_hit_clip(vp, |ui| {
+        ui.with_clip(full, |ui| {
+            ui.translate_y = -off;
         let x = PAD;
         let w = ui.vw - PAD * 2.0;
         let mut y = vp.y + 4.0 + uis.pull_offset * 0.55;
@@ -128,6 +130,7 @@ pub fn draw(ui: &mut Ui, st: &AppState, uis: &UiState, ctx: &mut FrameCtx) {
             y = jailbreak_card(ui, st, uis, x, y, w, ctx.time) + gap;
         }
         total_h = y - vp.y + 8.0;
+        });
     });
     ui.translate_y = 0.0;
     ctx.record_scroll(ScrollId::Overview, total_h, vp.h);
@@ -165,13 +168,13 @@ fn router_card(ui: &mut Ui, st: &AppState, uis: &UiState, x: f32, y: f32, w: f32
             "Verify"
         };
         let pill_w = widgets::jidu_pill_width(verify_lbl, true).clamp(92.0, 124.0);
-        ui.text("Router Connection", cx, cy + 1.0, 14.0, INK_PRIMARY);
+        ui.text_sb("Router Connection", cx, cy + 1.0, 14.0, INK_PRIMARY);
         let sub = if st.is_verified {
             format!("{} • {}", st.model_text, st.target_host)
         } else {
             st.target_host.clone()
         };
-        ui.ellipsized(&sub, cx, cy + 20.0, cw - pill_w - 10.0, 11.0, INK_MUTED);
+        ui.ellipsized_w(&sub, cx, cy + 20.0, cw - pill_w - 10.0, 11.0, INK_MUTED, 0, true);
         widgets::jidu_pill_rect(
             ui,
             uis,
@@ -229,11 +232,21 @@ fn router_card(ui: &mut Ui, st: &AppState, uis: &UiState, x: f32, y: f32, w: f32
                 "Slow"
             };
             let line = format!("Session {} • {}ms ({})", fmt_session(secs), st.latency_ms, q);
-            ui.ellipsized(&line, cx + 51.0, cy + 25.0, cw - 96.0, 11.0, INK_MUTED);
+            ui.ellipsized_w(&line, cx + 51.0, cy + 25.0, cw - 96.0, 11.0, INK_MUTED, 0, true);
         }
         let det_rot = -std::f32::consts::FRAC_PI_2 * (1.0 - dt);
-        icons::draw_rot(ui, Icon::ChevronDown, cx + cw - 28.0, cy + 10.0, 20.0, INK_MUTED, det_rot);
-        ui.hit(Action::ToggleConnDetails, Rect::new(cx + cw - 36.0, cy + 2.0, 36.0, 36.0));
+        widgets::jidu_icon_button_rot(
+            ui,
+            uis,
+            cx + cw - 36.0,
+            cy + 2.0,
+            Icon::ChevronDown,
+            INK_MUTED,
+            det_rot,
+            false,
+            true,
+            Action::ToggleConnDetails,
+        );
         cy += 40.0 + gap;
 
         if let Some(err) = &st.verify_error {
@@ -279,7 +292,7 @@ fn router_card(ui: &mut Ui, st: &AppState, uis: &UiState, x: f32, y: f32, w: f32
             |ui, _ir| {
                 ui.rect(Rect::new(row.x + 12.0, row.y + 15.0, 28.0, 28.0), 8.0, if st.boot_ssh { ROOT_GREEN } else { SURFACE3 });
                 icons::draw(ui, Icon::Power, row.x + 18.0, row.y + 21.0, 16.0, WHITE);
-                ui.ellipsized("SSH on Boot", row.x + 50.0, row.y + 11.0, row.w - 118.0, 13.0, INK_PRIMARY);
+                ui.ellipsized_w("SSH on Boot", row.x + 50.0, row.y + 11.0, row.w - 118.0, 13.0, INK_PRIMARY, 1, false);
                 ui.ellipsized("Auto-start dropbear daemon", row.x + 50.0, row.y + 30.0, row.w - 118.0, 11.0, INK_MUTED);
                 widgets::jidu_switch(ui, row.right() - 12.0 - 46.0, row.y + (row.h - 27.0) * 0.5, uis.boot_sw_t, st.is_verified);
             },
@@ -308,7 +321,7 @@ fn telemetry_card(ui: &mut Ui, st: &AppState, uis: &UiState, x: f32, y: f32, w: 
     jidu_section_card(ui, uis, 0, 1, x, y, w, card_h, |ui, cy0| {
         let cx = x + pad;
         let mut cy = cy0 + pad;
-        ui.text("System Telemetry", cx, cy + 1.0, 14.0, INK_PRIMARY);
+        ui.text_sb("System Telemetry", cx, cy + 1.0, 14.0, INK_PRIMARY);
         let sub = if let Some(s) = st.ul_hist.last() {
             format!("Updated {}", s.time_label)
         } else if st.is_verified {
@@ -380,7 +393,7 @@ fn telemetry_card(ui: &mut Ui, st: &AppState, uis: &UiState, x: f32, y: f32, w: 
             } else {
                 st.cpu_text.clone()
             };
-            ui.ellipsized(&cpu_s, ir.x, ir.y + 20.0, ir.w, 19.0, INK_PRIMARY);
+            ui.ellipsized_w(&cpu_s, ir.x, ir.y + 20.0, ir.w, 19.0, INK_PRIMARY, 2, false);
             let ch = Rect::new(ir.x, ir.bottom() - 42.0, ir.w, 42.0);
             widgets::live_area_chart(ui, ch, &cpu_vals, SIGNAL_CYAN, live, Some(1.0), time);
         });
@@ -394,7 +407,7 @@ fn telemetry_card(ui: &mut Ui, st: &AppState, uis: &UiState, x: f32, y: f32, w: 
             } else {
                 st.ram_text.clone()
             };
-            ui.ellipsized(&ram_s, ir.x, ir.y + 22.0, ir.w, 14.0, INK_PRIMARY);
+            ui.ellipsized_w(&ram_s, ir.x, ir.y + 22.0, ir.w, 14.0, INK_PRIMARY, 2, false);
             let ch = Rect::new(ir.x, ir.bottom() - 42.0, ir.w, 42.0);
             widgets::live_area_chart(ui, ch, &ram_vals, FIBER_BLUE, live, Some(1.0), time);
         });
@@ -423,7 +436,7 @@ fn telemetry_card(ui: &mut Ui, st: &AppState, uis: &UiState, x: f32, y: f32, w: 
             } else {
                 st.dl_text.clone()
             };
-            ui.ellipsized(&dl_s, ir.x, ir.y + 18.0, ir.w, 15.0, INK_PRIMARY);
+            ui.ellipsized_w(&dl_s, ir.x, ir.y + 18.0, ir.w, 15.0, INK_PRIMARY, 2, false);
             let ch = Rect::new(ir.x, ir.y + 42.0, ir.w, 38.0);
             widgets::live_area_chart(ui, ch, &dl_vals, ROOT_GREEN, live, Some(1.0), time);
             ui.ellipsized(&format!("Uptime {}", st.uptime_text), ir.x, ir.bottom() - 13.0, ir.w, 10.0, INK_MUTED);
@@ -440,7 +453,7 @@ fn telemetry_card(ui: &mut Ui, st: &AppState, uis: &UiState, x: f32, y: f32, w: 
             } else {
                 st.ul_text.clone()
             };
-            ui.ellipsized(&ul_s, ir.x, ir.y + 18.0, ir.w, 15.0, INK_PRIMARY);
+            ui.ellipsized_w(&ul_s, ir.x, ir.y + 18.0, ir.w, 15.0, INK_PRIMARY, 2, false);
             let ch = Rect::new(ir.x, ir.y + 42.0, ir.w, 38.0);
             widgets::live_area_chart(ui, ch, &ul_vals, WARM_AMBER, live, Some(1.0), time);
             ui.ellipsized(&format!("Samples: {}", dl_vals.len()), ir.x, ir.bottom() - 13.0, ir.w, 10.0, INK_MUTED);
@@ -496,7 +509,7 @@ fn storage_card(ui: &mut Ui, st: &AppState, uis: &UiState, x: f32, y: f32, w: f3
     jidu_section_card(ui, uis, 0, 2, x, y, w, card_h, |ui, cy0| {
         let cx = x + pad;
         let mut cy = cy0 + pad;
-        ui.text("Flash Storage", cx, cy + 1.0, 14.0, INK_PRIMARY);
+        ui.text_sb("Flash Storage", cx, cy + 1.0, 14.0, INK_PRIMARY);
         let sub = if st.disk_avail_text != "—" {
             format!("{} • {}", st.disk_text, st.disk_avail_text)
         } else {
@@ -570,7 +583,7 @@ fn jailbreak_card(ui: &mut Ui, st: &AppState, uis: &UiState, x: f32, y: f32, w: 
     jidu_section_card(ui, uis, 0, 3, x, y, w, card_h, |ui, cy0| {
         let cx = x + pad;
         let mut cy = cy0 + pad;
-        ui.text("Jailbreak Exploit", cx, cy + 2.0, 14.0, INK_PRIMARY);
+        ui.text_sb("Jailbreak Exploit", cx, cy + 2.0, 14.0, INK_PRIMARY);
         if st.busy {
             let pct = format!("{}%", (st.exploit_progress * 100.0).round() as i32);
             let bw = text_width(&pct, 10.0) + 34.0;

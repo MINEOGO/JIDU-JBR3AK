@@ -12,10 +12,12 @@ pub const PRESETS: [u32; 7] = [0xFF00E5FF, 0xFF2F81F7, 0xFF8B5CF6, 0xFFEF4444, 0
 
 pub fn draw(ui: &mut Ui, st: &AppState, uis: &UiState, ctx: &mut FrameCtx) {
     let vp = Rect::new(0.0, ctx.content_top, ui.vw, (ctx.content_bottom - ctx.content_top).max(1.0));
+    let full = Rect::new(0.0, 0.0, ui.vw, ui.vh);
     let off = uis.scroll_off(ScrollId::Controls);
     let mut total_h = 0.0f32;
-    ui.with_clip(vp, |ui| {
-        ui.translate_y = -off;
+    ui.with_hit_clip(vp, |ui| {
+        ui.with_clip(full, |ui| {
+            ui.translate_y = -off;
         let x = PAD;
         let w = ui.vw - PAD * 2.0;
         let mut y = vp.y + 4.0;
@@ -23,6 +25,7 @@ pub fn draw(ui: &mut Ui, st: &AppState, uis: &UiState, ctx: &mut FrameCtx) {
         y = service_card(ui, st, uis, x, y, w) + 12.0;
         y = app_card(ui, st, uis, x, y, w) + 12.0;
         total_h = y - vp.y + 8.0;
+        });
     });
     ui.translate_y = 0.0;
     ctx.record_scroll(ScrollId::Controls, total_h, vp.h);
