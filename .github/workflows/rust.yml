@@ -1,0 +1,119 @@
+name: Build Rust Android APK
+
+on:
+  push:
+    branches:
+      - rust-rewrite
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-rust-apk:
+    runs-on: ubuntu-latest
+    env:
+      CARGO_TERM_COLOR: always
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain and Android targets
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Android SDK & NDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install NDK & Android platform
+        run: |
+          yes | sdkmanager --licenses >/dev/null 2>&1 || true
+          sdkmanager "platforms;android-36" "build-tools;35.0.0" "ndk;27.2.12479018" >/dev/null
+          echo "ANDROID_NDK_HOME=${ANDROID_HOME}/ndk/27.2.12479018" >> "$GITHUB_ENV"
+
+      - name: Install cargo-ndk
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-ndk
+
+      - name: Run Rust unit tests
+        working-directory: rust
+        run: cargo test --lib
+
+      - name: Build native Android libraries
+        working-directory: rust
+        run: cargo ndk -t arm64-v8a -t armeabi-v7a -p 26 -o android/app/src/main/jniLibs build --release --features android-app
+
+      - name: Prepare signing keystore
+        id: sign
+        env:
+          SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
+        run: |
+          if [ -n "$SIGNING_KEY" ]; then
+            KS="${RUNNER_TEMP}/release.jks"
+            printf '%s' "$SIGNING_KEY" | base64 -d > "$KS"
+            echo "KEYSTORE_FILE=${KS}" >> "$GITHUB_ENV"
+            echo "signed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.13'
+
+      - name: Build Android APK
+        working-directory: rust/android
+        env:
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: gradle assembleRelease --no-daemon
+
+      - name: Package & verify APK
+        id: pkg
+        run: |
+          RAW_APK=$(find rust/android/app/build/outputs/apk/release -name '*.apk' | head -n 1)
+          if [ -z "$RAW_APK" ]; then
+            echo "Release APK not found"
+            exit 1
+          fi
+          OUT_APK="airfiber-jbr3ak-rust-1.0.${GITHUB_RUN_NUMBER}.apk"
+          cp "$RAW_APK" "$OUT_APK"
+          unzip -l "$OUT_APK" | grep 'libjidurs.so'
+          if [ "${{ steps.sign.outputs.signed }}" = "true" ]; then
+            "${ANDROID_HOME}/build-tools/35.0.0/apksigner" verify --verbose "$OUT_APK"
+          fi
+          echo "apk=${OUT_APK}" >> "$GITHUB_OUTPUT"
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: airfiber-jbr3ak-rust-1.0.${{ github.run_number }}
+          path: ${{ steps.pkg.outputs.apk }}
+
+      - name: Publish separate Rust release
+        if: steps.sign.outputs.signed == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="rust-v1.0.${GITHUB_RUN_NUMBER}"
+          APK="${{ steps.pkg.outputs.apk }}"
+          gh release create "$TAG" "$APK" \
+            --latest=false \
+            --title "airfiber jbr3ak Rust v1.0.${GITHUB_RUN_NUMBER}" \
+            --notes "Rust + wgpu rewrite build ${GITHUB_RUN_NUMBER} (separate release channel from Kotlin app)."

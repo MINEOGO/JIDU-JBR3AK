@@ -1,0 +1,528 @@
+use super::action::{Action, FieldId};
+use ab_glyph::{Font, FontRef, PxScale, ScaleFont};
+use std::sync::OnceLock;
+
+pub const BG_ROOT: u32 = 0xFF08090C;
+pub const SURFACE1: u32 = 0xFF101218;
+pub const SURFACE2: u32 = 0xFF161922;
+pub const SURFACE3: u32 = 0xFF1E222E;
+pub const CONSOLE: u32 = 0xFF090B10;
+pub const BORDER_HAIR: u32 = 0x18FFFFFF;
+pub const BORDER_STRONG: u32 = 0x2EFFFFFF;
+pub const RIM_TOP: u32 = 0x32FFFFFF;
+pub const RIM_BOTTOM: u32 = 0x0EFFFFFF;
+pub const FIBER_BLUE: u32 = 0xFF2F81F7;
+pub const SIGNAL_CYAN: u32 = 0xFF38BDF8;
+pub const ROOT_GREEN: u32 = 0xFF22C55E;
+pub const WARM_AMBER: u32 = 0xFFF59E0B;
+pub const SYSTEM_RED: u32 = 0xFFEF4444;
+pub const INDIGO: u32 = 0xFF6366F1;
+pub const VIOLET: u32 = 0xFF8B5CF6;
+pub const INK_PRIMARY: u32 = 0xFFF4F6FB;
+pub const INK_MUTED: u32 = 0xFF9EA6BA;
+pub const INK_DIM: u32 = 0xFF646C82;
+pub const WHITE: u32 = 0xFFFFFFFF;
+
+pub const FONT_BYTES: &[u8] = include_bytes!("../../assets/sf.otf");
+
+pub fn font() -> &'static FontRef<'static> {
+    static F: OnceLock<FontRef<'static>> = OnceLock::new();
+    F.get_or_init(|| FontRef::try_from_slice(FONT_BYTES).expect("embedded sf.otf"))
+}
+
+pub fn text_width(text: &str, size: f32) -> f32 {
+    let f = font();
+    let sf = f.as_scaled(PxScale::from(size));
+    text.chars().map(|c| sf.h_advance(f.glyph_id(c))).sum()
+}
+
+pub fn ellipsize(text: &str, size: f32, max_w: f32) -> String {
+    if text_width(text, size) <= max_w {
+        return text.to_string();
+    }
+    let dots = "…";
+    let dw = text_width(dots, size);
+    let mut out = String::new();
+    let mut w = 0.0;
+    for c in text.chars() {
+        let cw = text_width(&c.to_string(), size);
+        if w + cw + dw > max_w {
+            break;
+        }
+        out.push(c);
+        w += cw;
+    }
+    out.push_str(dots);
+    out
+}
+
+pub fn wrap_text(text: &str, size: f32, max_w: f32) -> Vec<String> {
+    let mut lines = Vec::new();
+    for raw in text.split('\n') {
+        if raw.is_empty() {
+            lines.push(String::new());
+            continue;
+        }
+        let mut cur = String::new();
+        let mut cur_w = 0.0;
+        for word in raw.split(' ') {
+            let ww = text_width(word, size);
+            let space = if cur.is_empty() { 0.0 } else { text_width(" ", size) };
+            if !cur.is_empty() && cur_w + space + ww > max_w {
+                lines.push(std::mem::take(&mut cur));
+                cur_w = 0.0;
+            }
+            if ww > max_w && cur.is_empty() {
+                let mut chunk = String::new();
+                let mut cw = 0.0;
+                for ch in word.chars() {
+                    let chw = text_width(&ch.to_string(), size);
+                    if cw + chw > max_w && !chunk.is_empty() {
+                        lines.push(std::mem::take(&mut chunk));
+                        cw = 0.0;
+                    }
+                    chunk.push(ch);
+                    cw += chw;
+                }
+                cur = chunk;
+                cur_w = cw;
+                continue;
+            }
+            if !cur.is_empty() {
+                cur.push(' ');
+                cur_w += space;
+            }
+            cur.push_str(word);
+            cur_w += ww;
+        }
+        lines.push(cur);
+    }
+    lines
+}
+
+pub fn with_alpha(color: u32, alpha: f32) -> u32 {
+    let a = ((color >> 24) & 0xFF) as f32 * alpha.clamp(0.0, 1.0);
+    (color & 0x00FF_FFFF) | (((a as u32).min(255)) << 24)
+}
+
+pub fn mix(c1: u32, c2: u32, t: f32) -> u32 {
+    let t = t.clamp(0.0, 1.0);
+    let ch = |sh: u32| {
+        let a = ((c1 >> sh) & 0xFF) as f32;
+        let b = ((c2 >> sh) & 0xFF) as f32;
+        ((a + (b - a) * t) as u32) & 0xFF
+    };
+    (ch(24) << 24) | (ch(16) << 16) | (ch(8) << 8) | ch(0)
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Rect {
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+}
+
+impl Rect {
+    pub fn new(x: f32, y: f32, w: f32, h: f32) -> Self {
+        Self { x, y, w, h }
+    }
+    pub fn right(&self) -> f32 {
+        self.x + self.w
+    }
+    pub fn bottom(&self) -> f32 {
+        self.y + self.h
+    }
+    pub fn center(&self) -> (f32, f32) {
+        (self.x + self.w * 0.5, self.y + self.h * 0.5)
+    }
+    pub fn inset(&self, dx: f32, dy: f32) -> Self {
+        Self {
+            x: self.x + dx,
+            y: self.y + dy,
+            w: (self.w - dx * 2.0).max(0.0),
+            h: (self.h - dy * 2.0).max(0.0),
+        }
+    }
+    pub fn contains(&self, px: f32, py: f32) -> bool {
+        px >= self.x && px <= self.right() && py >= self.y && py <= self.bottom()
+    }
+    pub fn intersect(&self, o: &Rect) -> Rect {
+        let x = self.x.max(o.x);
+        let y = self.y.max(o.y);
+        let r = self.right().min(o.right());
+        let b = self.bottom().min(o.bottom());
+        Rect::new(x, y, (r - x).max(0.0), (b - y).max(0.0))
+    }
+}
+
+#[derive(Clone, Debug)]
+pub enum Draw {
+    Rect {
+        r: Rect,
+        radius: f32,
+        rot: f32,
+        fill: u32,
+        fill2: u32,
+        border: u32,
+        bw: f32,
+        clip: Option<Rect>,
+    },
+    Circle {
+        cx: f32,
+        cy: f32,
+        r: f32,
+        color: u32,
+        clip: Option<Rect>,
+    },
+    Text {
+        x: f32,
+        y: f32,
+        size: f32,
+        color: u32,
+        text: String,
+        align: u8,
+        clip: Option<Rect>,
+    },
+    Wheel {
+        cx: f32,
+        cy: f32,
+        r: f32,
+        hue: f32,
+        sat: f32,
+        clip: Option<Rect>,
+    },
+    Blur {
+        r: Rect,
+        radius: f32,
+        tint: u32,
+        corner: f32,
+        fade_bottom: bool,
+    },
+    Image {
+        r: Rect,
+        radius: f32,
+        name: &'static str,
+        clip: Option<Rect>,
+    },
+}
+
+#[derive(Clone, Debug)]
+pub struct Hit {
+    pub rect: Rect,
+    pub action: Action,
+    pub long: Option<Action>,
+    pub fg: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Layer {
+    Bg,
+    Fg,
+}
+
+pub struct Ui {
+    pub bg: Vec<Draw>,
+    pub fg: Vec<Draw>,
+    pub hits: Vec<Hit>,
+    pub layer: Layer,
+    pub clip: Option<Rect>,
+    pub vw: f32,
+    pub vh: f32,
+    pub top_inset: f32,
+    pub bottom_inset: f32,
+    pub translate_x: f32,
+    pub translate_y: f32,
+    pub hits_enabled: bool,
+    pub image: Option<(&'static str, Rect, f32)>,
+}
+
+impl Ui {
+    pub fn new(vw: f32, vh: f32, top_inset: f32, bottom_inset: f32) -> Self {
+        Self {
+            bg: Vec::new(),
+            fg: Vec::new(),
+            hits: Vec::new(),
+            layer: Layer::Bg,
+            clip: None,
+            vw,
+            vh,
+            top_inset,
+            bottom_inset,
+            translate_x: 0.0,
+            translate_y: 0.0,
+            hits_enabled: true,
+            image: None,
+        }
+    }
+
+    pub fn bg_mode(&mut self) {
+        self.layer = Layer::Bg;
+    }
+
+    pub fn fg_mode(&mut self) {
+        self.layer = Layer::Fg;
+    }
+
+    fn push(&mut self, d: Draw) {
+        match self.layer {
+            Layer::Bg => self.bg.push(d),
+            Layer::Fg => self.fg.push(d),
+        }
+    }
+
+    fn clip_of(&self) -> Option<Rect> {
+        self.clip
+    }
+
+    pub fn rect(&mut self, r: Rect, radius: f32, color: u32) {
+        if r.w <= 0.0 || r.h <= 0.0 || (color >> 24) == 0 {
+            return;
+        }
+        let rr = Rect::new(r.x + self.translate_x, r.y + self.translate_y, r.w, r.h);
+        self.push(Draw::Rect {
+            r: rr,
+            radius,
+            rot: 0.0,
+            fill: color,
+            fill2: color,
+            border: 0,
+            bw: 0.0,
+            clip: self.clip_of(),
+        });
+    }
+
+    pub fn rect_rot(&mut self, r: Rect, radius: f32, rot: f32, color: u32) {
+        if r.w <= 0.0 || r.h <= 0.0 || (color >> 24) == 0 {
+            return;
+        }
+        let rr = Rect::new(r.x + self.translate_x, r.y + self.translate_y, r.w, r.h);
+        self.push(Draw::Rect {
+            r: rr,
+            radius,
+            rot,
+            fill: color,
+            fill2: color,
+            border: 0,
+            bw: 0.0,
+            clip: self.clip_of(),
+        });
+    }
+
+    pub fn grad(&mut self, r: Rect, radius: f32, top: u32, bottom: u32) {
+        if r.w <= 0.0 || r.h <= 0.0 {
+            return;
+        }
+        let rr = Rect::new(r.x + self.translate_x, r.y + self.translate_y, r.w, r.h);
+        self.push(Draw::Rect {
+            r: rr,
+            radius,
+            rot: 0.0,
+            fill: top,
+            fill2: bottom,
+            border: 0,
+            bw: 0.0,
+            clip: self.clip_of(),
+        });
+    }
+
+    pub fn stroke(&mut self, r: Rect, radius: f32, color: u32, w: f32) {
+        if r.w <= 0.0 || r.h <= 0.0 {
+            return;
+        }
+        let rr = Rect::new(r.x + self.translate_x, r.y + self.translate_y, r.w, r.h);
+        self.push(Draw::Rect {
+            r: rr,
+            radius,
+            rot: 0.0,
+            fill: 0,
+            fill2: 0,
+            border: color,
+            bw: w,
+            clip: self.clip_of(),
+        });
+    }
+
+    pub fn card(&mut self, r: Rect) {
+        self.rect(r, 18.0, SURFACE1);
+        self.stroke(r, 18.0, BORDER_HAIR, 0.8);
+    }
+
+    pub fn circle(&mut self, cx: f32, cy: f32, rad: f32, color: u32) {
+        if rad <= 0.0 || (color >> 24) == 0 {
+            return;
+        }
+        self.push(Draw::Circle {
+            cx: cx + self.translate_x,
+            cy: cy + self.translate_y,
+            r: rad,
+            color,
+            clip: self.clip_of(),
+        });
+    }
+
+    pub fn line(&mut self, x1: f32, y1: f32, x2: f32, y2: f32, w: f32, color: u32) {
+        let dx = x2 - x1;
+        let dy = y2 - y1;
+        let len = (dx * dx + dy * dy).sqrt();
+        if len <= 0.01 || w <= 0.0 {
+            return;
+        }
+        let cx = (x1 + x2) * 0.5;
+        let cy = (y1 + y2) * 0.5;
+        let r = Rect::new(cx - len * 0.5, cy - w * 0.5, len, w);
+        let rot = dy.atan2(dx);
+        let rr = Rect::new(r.x + self.translate_x, r.y + self.translate_y, r.w, r.h);
+        self.push(Draw::Rect {
+            r: rr,
+            radius: w * 0.5,
+            rot,
+            fill: color,
+            fill2: color,
+            border: 0,
+            bw: 0.0,
+            clip: self.clip_of(),
+        });
+    }
+
+    pub fn text(&mut self, text: &str, x: f32, y: f32, size: f32, color: u32) -> f32 {
+        let w = text_width(text, size);
+        if text.is_empty() || (color >> 24) == 0 {
+            return w;
+        }
+        self.push(Draw::Text {
+            x: x + self.translate_x,
+            y: y + self.translate_y,
+            size,
+            color,
+            text: text.to_string(),
+            align: 0,
+            clip: self.clip_of(),
+        });
+        w
+    }
+
+    pub fn text_c(&mut self, text: &str, cx: f32, y: f32, size: f32, color: u32) {
+        self.push(Draw::Text {
+            x: cx + self.translate_x,
+            y: y + self.translate_y,
+            size,
+            color,
+            text: text.to_string(),
+            align: 1,
+            clip: self.clip_of(),
+        });
+    }
+
+    pub fn text_r(&mut self, text: &str, rx: f32, y: f32, size: f32, color: u32) {
+        self.push(Draw::Text {
+            x: rx + self.translate_x,
+            y: y + self.translate_y,
+            size,
+            color,
+            text: text.to_string(),
+            align: 2,
+            clip: self.clip_of(),
+        });
+    }
+
+    pub fn para(&mut self, text: &str, x: f32, y: f32, max_w: f32, size: f32, lh: f32, color: u32) -> f32 {
+        let lines = wrap_text(text, size, max_w);
+        let mut cy = y;
+        for l in &lines {
+            self.text(l, x, cy, size, color);
+            cy += lh;
+        }
+        lines.len() as f32 * lh
+    }
+
+    pub fn wheel(&mut self, cx: f32, cy: f32, r: f32, hue: f32, sat: f32) {
+        self.push(Draw::Wheel {
+            cx: cx + self.translate_x,
+            cy: cy + self.translate_y,
+            r,
+            hue,
+            sat,
+            clip: self.clip_of(),
+        });
+    }
+
+    pub fn blur(&mut self, r: Rect, radius: f32, tint: u32) {
+        self.blur_shaped(r, radius, tint, 0.0, false);
+    }
+
+    pub fn blur_shaped(&mut self, r: Rect, radius: f32, tint: u32, corner: f32, fade_bottom: bool) {
+        if r.w <= 0.0 || r.h <= 0.0 {
+            return;
+        }
+        self.push(Draw::Blur {
+            r: Rect::new(r.x + self.translate_x, r.y + self.translate_y, r.w, r.h),
+            radius,
+            tint,
+            corner,
+            fade_bottom,
+        });
+    }
+
+    pub fn hit(&mut self, action: Action, r: Rect) {
+        if !self.hits_enabled {
+            return;
+        }
+        let rr = Rect::new(r.x + self.translate_x, r.y + self.translate_y, r.w, r.h);
+        self.hits.push(Hit {
+            rect: rr,
+            action,
+            long: None,
+            fg: self.layer == Layer::Fg,
+        });
+    }
+
+    pub fn hit_long(&mut self, action: Action, long: Action, r: Rect) {
+        if !self.hits_enabled {
+            return;
+        }
+        let rr = Rect::new(r.x + self.translate_x, r.y + self.translate_y, r.w, r.h);
+        self.hits.push(Hit {
+            rect: rr,
+            action,
+            long: Some(long),
+            fg: self.layer == Layer::Fg,
+        });
+    }
+
+    pub fn hit_if(&mut self, cond: bool, action: Action, r: Rect) {
+        if cond {
+            self.hit(action, r);
+        }
+    }
+
+    pub fn with_clip<F: FnOnce(&mut Self)>(&mut self, rect: Rect, f: F) {
+        let prev = self.clip;
+        let rr = Rect::new(rect.x + self.translate_x, rect.y + self.translate_y, rect.w, rect.h);
+        self.clip = Some(match prev {
+            Some(p) => p.intersect(&rr),
+            None => rr,
+        });
+        f(self);
+        self.clip = prev;
+    }
+
+    pub fn ellipsized(&mut self, text: &str, x: f32, y: f32, max_w: f32, size: f32, color: u32) -> f32 {
+        let s = ellipsize(text, size, max_w.max(0.0));
+        self.text(&s, x, y, size, color);
+        text_width(&s, size)
+    }
+
+    pub fn ellipsized_r(&mut self, text: &str, rx: f32, y: f32, max_w: f32, size: f32, color: u32) {
+        let s = ellipsize(text, size, max_w.max(0.0));
+        self.text_r(&s, rx, y, size, color);
+    }
+
+    pub fn is_focused(&self, focused: Option<FieldId>, id: FieldId) -> bool {
+        focused == Some(id)
+    }
+}
+
+pub fn alpha_of(color: u32) -> f32 {
+    ((color >> 24) & 0xFF) as f32 / 255.0
+}
