@@ -96,7 +96,7 @@ pub mod android;
 pub mod host;
 
 #[cfg(not(target_os = "android"))]
-pub use host::HostPlatform as DefaultPlatform;
+pub use HostPlatform as DefaultPlatform;
 
 #[cfg(target_os = "android")]
 pub use android::AndroidPlatform as DefaultPlatform;
